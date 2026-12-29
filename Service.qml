@@ -214,99 +214,6 @@ Item {
       'local edge = (1 + large) / 2',
       'local useFit = ' + (service.configureMouseFocus ? 'true' : 'false'),
       'local cutoff = ' + ((service.expandedWidth + service.normalWidth) / 2).toFixed(3),
-      // Move the tape without leaving the selected window or warping the pointer.
-      'local function moveKeepingFocus(w, delta)',
-      '  delta=math.floor(delta+0.5)',
-      '  if math.abs(delta)<4 then return end',
-      '  local oldWarps=hl.get_config("cursor.no_warps")',
-      '  if type(oldWarps)~="boolean" then return end',
-      '  local oldFollow=hl.get_config("scrolling.follow_focus")',
-      '  local temporary={cursor={no_warps=true}}',
-      '  local previous={cursor={no_warps=oldWarps}}',
-      '  if type(oldFollow)=="number" then temporary.scrolling={follow_focus=0}; previous.scrolling={follow_focus=oldFollow} end',
-      '  hl.config(temporary)',
-      '  local ok,err=pcall(function()',
-      '    hl.dispatch(hl.dsp.layout("move " .. (delta>0 and "+" or "") .. delta))',
-      '    local active=hl.get_active_window()',
-      '    if not active or active.address~=w.address then hl.dispatch(hl.dsp.focus({window=w})) end',
-      '  end)',
-      '  hl.config(previous)',
-      '  if not ok then error(err) end',
-      'end',
-      // Prefer a two-small-column viewport to centering each small window.
-      // Choose the most visible immediate peer, using current goal geometry.
-      // When a pair already fits and has useful peeks at its existing ends, leave it alone.
-      'local function keepPair(w, col, columns, viewLeft, viewRight)',
-      '  if not useFit or not viewLeft or col.width>cutoff or #col.windows~=1 then return false end',
-      '  local usable=viewRight-viewLeft',
-      '  local partner, score',
-      '  for _, other in ipairs(columns) do',
-      '    local oc=other.layout.column',
-      '    if not other.hidden and math.abs(oc.index-col.index)==1 and type(oc.width)=="number" and oc.width<=cutoff and col.width+oc.width<=1.001 and #oc.windows==1 then',
-      '      local span=math.max(w.at.x+w.size.x,other.at.x+other.size.x)-math.min(w.at.x,other.at.x)',
-      '      if span<=usable then',
-      '        local visible=math.max(0,math.min(other.at.x+other.size.x,viewRight)-math.max(other.at.x,viewLeft))',
-      '        local fraction=visible/math.max(1,other.size.x)',
-      '        if not score or fraction>score+0.001 or (math.abs(fraction-score)<=0.001 and other.at.x<w.at.x) then partner=other; score=fraction end',
-      '      end',
-      '    end',
-      '  end',
-      '  if not partner then return false end',
-      '  local first,last=w,partner',
-      '  if first.at.x>last.at.x then first,last=last,first end',
-      '  local left=first.at.x; local right=last.at.x+last.size.x',
-      '  local span=right-left',
-      '  local gap=math.max(0,last.at.x-first.at.x-first.size.x)',
-      '  local margin=math.min(math.max(2,gap+2),math.max(0,(usable-span)/2))',
-      '  local prevLeft,nextRight',
-      '  for _, other in ipairs(columns) do',
-      '    if other~=partner and not other.hidden then',
-      '      local oi=other.layout.column.index',
-      '      if math.abs(oi-first.layout.column.index)==1 and other.at.x+other.size.x<=left+2 then',
-      '        if not prevLeft or other.at.x+other.size.x>prevLeft.at.x+prevLeft.size.x then prevLeft=other end',
-      '      end',
-      '      if math.abs(oi-last.layout.column.index)==1 and other.at.x>=right-2 then',
-      '        if not nextRight or other.at.x<nextRight.at.x then nextRight=other end',
-      '      end',
-      '    end',
-      '  end',
-      '  local fullyVisible=left>=viewLeft-2 and right<=viewRight+2',
-      '  local free=math.max(0,usable-span)',
-      '  local desiredLeft',
-      '  if prevLeft and nextRight then',
-      '    local lg=math.max(0,left-prevLeft.at.x-prevLeft.size.x)',
-      '    local rg=math.max(0,nextRight.at.x-right)',
-      '    local available=math.max(0,free-lg-rg)',
-      '    local target=math.min(usable*0.02,available/2,prevLeft.size.x,nextRight.size.x)',
-      '    local lv=prevLeft.at.x+prevLeft.size.x-viewLeft',
-      '    local rv=viewRight-nextRight.at.x',
-      '    if fullyVisible and (target<2 or (lv>=target-2 and rv>=target-2)) then return true end',
-      '    desiredLeft=viewLeft+math.max(0,math.min(free,(free+lg-rg)/2))',
-      '  elseif nextRight then',
-      '    local rg=math.max(0,nextRight.at.x-right)',
-      '    local target=math.min(usable*0.02,nextRight.size.x,math.max(0,free-margin-rg))',
-      '    if fullyVisible then',
-      '      local delta=math.min(target-(viewRight-nextRight.at.x),left-viewLeft-margin)',
-      '      if delta>=4 then moveKeepingFocus(w,delta) end',
-      '      return true',
-      '    end',
-      '    desiredLeft=viewLeft+margin',
-      '  elseif prevLeft then',
-      '    local lg=math.max(0,left-prevLeft.at.x-prevLeft.size.x)',
-      '    local target=math.min(usable*0.02,prevLeft.size.x,math.max(0,free-margin-lg))',
-      '    if fullyVisible then',
-      '      local delta=math.min(target-(prevLeft.at.x+prevLeft.size.x-viewLeft),viewRight-right-margin)',
-      '      if delta>=4 then moveKeepingFocus(w,-delta) end',
-      '      return true',
-      '    end',
-      '    desiredLeft=viewRight-margin-span',
-      '  else',
-      '    if fullyVisible then return true end',
-      '    desiredLeft=viewLeft+free/2',
-      '  end',
-      '  moveKeepingFocus(w,left-desiredLeft)',
-      '  return true',
-      'end',
       'local function adapt(w, force)',
       '  if not w or w.floating or w.fullscreen > 0 then return end',
       '  local ws = w.workspace',
@@ -317,7 +224,6 @@ Item {
       '  local expanded = force or math.abs(col.width-large)<=0.006 or math.abs(col.width-edge)<=0.006',
       '  local before, after, horizontal = false, false, true',
       '  local neighborWide = false',
-      '  local columns = {}',
       '  local mon = w.monitor',
       '  local leftVisible, rightVisible = false, false',
       '  local viewLeft, viewRight, peek',
@@ -330,7 +236,6 @@ Item {
       '    local ol = other.layout',
       '    local oc = ol and ol.column',
       '    if other.mapped and oc and type(oc.index) == "number" and oc.index ~= col.index then',
-      '      columns[#columns+1]=other',
       '      if oc.index < col.index then before = true else after = true end',
       '      if math.abs(oc.index-col.index)==1 then',
       '        if type(oc.width)=="number" and oc.width>cutoff then neighborWide = true end',
@@ -347,7 +252,6 @@ Item {
       '    end',
       '  end',
       '  if not expanded then',
-      '    if horizontal and keepPair(w,col,columns,viewLeft,viewRight) then return end',
       '    local missingPeek = peek and (not leftVisible or not rightVisible)',
       '    if before and after and horizontal and (neighborWide or missingPeek) and col.width<=cutoff then',
       '      hl.dispatch(hl.dsp.layout("center"))',
@@ -412,65 +316,34 @@ Item {
     ].join("\n") + "\n"
   }
 
-  // Debounce real focus/topology changes. Native pixel moves can emit two
-  // focus changes (center column, then selected window). Do not recursively
-  // re-align the same final window or start competing compositor requests.
-  property string adaptiveLastAddress: ""
-  property bool adaptiveTopologyDirty: false
-  property bool adaptiveSettling: false
-
-  function scheduleAdaptive(topology) {
-    if (service.focusMode !== "adaptive" || !service.configureMouseFocus) return
-    if (topology) service.adaptiveTopologyDirty = true
-    if (service.dragOwner !== null) return
-    adaptiveFocusTimer.restart()
-  }
-
-  function runAdaptiveFocus() {
-    if (service.dragOwner !== null || service.focusMode !== "adaptive" || !service.configureMouseFocus) return
-    if (adaptiveProc.running) {
-      adaptiveFocusTimer.restart()
-      return
-    }
-    var active = Hyprland.activeToplevel
-    var addr = active ? service.normalizedAddress(active.address) : null
-    if (!addr) { service.adaptiveLastAddress = ""; service.adaptiveSettling = false; return }
-    if (service.adaptiveSettling) {
-      service.adaptiveSettling = false
-      service.adaptiveLastAddress = addr
-      if (!service.adaptiveTopologyDirty) return
-    }
-    if (!service.adaptiveTopologyDirty && addr === service.adaptiveLastAddress) return
-    service.adaptiveLastAddress = addr
-    service.adaptiveTopologyDirty = false
-    var code = service.adaptiveLua()
-      + 'local w = hl.get_active_window(); if w and w.address == "' + addr + '" then adapt(w, false) end'
-    adaptiveProc.command = ["hyprctl", "eval", code]
-    adaptiveProc.running = true
-  }
-
-  Process {
-    id: adaptiveProc
-    // A delayed check collapses focus events generated by the request itself.
-    onExited: (exitCode, exitStatus) => {
-      service.adaptiveSettling = true
-      if (service.dragOwner === null) adaptiveFocusTimer.restart()
-    }
-  }
-
+  // Re-align wide columns and center a narrow middle column if a wide
+  // neighbor or insufficient visible area hides either side. Never resize normal columns.
+  // Check the focused address in the compositor to reject stale requests.
   Timer {
     id: adaptiveFocusTimer
     interval: 120
     repeat: false
-    onTriggered: service.runAdaptiveFocus()
+    onTriggered: {
+      if (service.dragOwner !== null || service.focusMode !== "adaptive" || !service.configureMouseFocus) return
+      var active = Hyprland.activeToplevel
+      var addr = active ? service.normalizedAddress(active.address) : null
+      if (!addr) return
+      var code = service.adaptiveLua()
+        + 'local w = hl.get_active_window(); if w and w.address == "' + addr + '" then adapt(w, false) end'
+      Quickshell.execDetached(["hyprctl", "eval", code])
+    }
   }
 
   Connections {
     target: Hyprland
-    function onActiveToplevelChanged() { service.scheduleAdaptive(false) }
+    function onActiveToplevelChanged() {
+      if (service.dragOwner === null && service.focusMode === "adaptive" && service.configureMouseFocus)
+        adaptiveFocusTimer.restart()
+    }
     function onRawEvent(event) {
-      // Creation/removal can change neighbors without changing focus.
-      if (event.name === "openwindow" || event.name === "closewindow") service.scheduleAdaptive(true)
+      // A new column can change which neighbors exist without changing focus.
+      if (service.dragOwner === null && event.name === "openwindow" && service.focusMode === "adaptive" && service.configureMouseFocus)
+        adaptiveFocusTimer.restart()
     }
   }
 
@@ -608,14 +481,13 @@ Item {
   }
 
   function beginDrag(owner, x) {
-    if (service.dragOwner !== null || dragStepProc.running || adaptiveProc.running || !service.dragGripAvailable(owner.screen)) return
+    if (service.dragOwner !== null || dragStepProc.running || !service.dragGripAvailable(owner.screen)) return
     var active = Hyprland.activeToplevel
     service.dragWorkspaceId = active.workspace.id
     service.dragLastX = x
     service.dragPending = 0
     service.dragOwner = owner
     adaptiveFocusTimer.stop()
-    service.adaptiveSettling = false
   }
 
   function updateDrag(owner, x) {
@@ -631,9 +503,6 @@ Item {
     service.dragOwner = null
     service.dragPending = 0
     service.dragWorkspaceId = 0
-    var active = Hyprland.activeToplevel
-    service.adaptiveLastAddress = active ? (service.normalizedAddress(active.address) || "") : ""
-    if (service.adaptiveTopologyDirty) service.scheduleAdaptive(true)
   }
 
   function drainDrag() {
@@ -686,6 +555,9 @@ Item {
       Rectangle {
         anchors.fill: parent
         radius: height / 2
+        // Keep the hit surface mapped, but reveal only while hovering or dragging.
+        opacity: dragMouse.containsMouse || dragMouse.pressed ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 100 } }
         color: Color.background
         border.color: dragMouse.containsMouse || dragMouse.pressed ? service.circleColor : service.inactiveBorderColor
         border.width: 1
