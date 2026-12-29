@@ -533,12 +533,14 @@ Item {
       required property var modelData
       screen: modelData
       visible: service.dragOwner === dragGrip || service.dragGripAvailable(modelData)
-      anchors { top: true }
-      margins.top: 2
+      anchors { bottom: true; right: true }
+      margins.bottom: 2
+      // Leave one full rightward drag step even when pressed at the right edge.
+      margins.right: service.dragStep + 4
       implicitWidth: 96
       implicitHeight: 18
       color: "transparent"
-      // Respect the existing top bar's reserved area, but reserve none ourselves.
+      // Respect existing reserved areas, but reserve none ourselves.
       exclusiveZone: 0
       WlrLayershell.namespace: "omarchy-window-scroll-grip"
       WlrLayershell.layer: WlrLayer.Top
