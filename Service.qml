@@ -188,13 +188,15 @@ Item {
   // Tiled windows get a wide scrolling column; floating and special-workspace
   // windows retain the ordinary Hyprland maximize behavior.
   // Use native scrolling column indices, including off-screen columns.
-  // Hyprland 0.57.2 has no clamped_center option: center, then offset edge
-  // columns. Pixel moves can focus the first window in a stacked column,
-  // so avoid edge moves for stacked columns or non-horizontal layouts.
+  // Keep the native fit policy (0.57.2 re-centers pixel moves in center mode).
+  // Center the current column explicitly; fit clamps the leading edge to
+  // zero. The trailing edge still needs an offset towards the tape end.
+  // Avoid pixel moves for stacked columns or non-horizontal layouts.
   function adaptiveLua() {
     return [
       'local large = ' + service.expandedWidth.toFixed(3),
       'local edge = (1 + large) / 2',
+      'local useFit = ' + (service.configureMouseFocus ? 'true' : 'false'),
       'local function adapt(w, force)',
       '  if not w or w.floating or w.fullscreen > 0 then return end',
       '  local ws = w.workspace',
@@ -217,15 +219,16 @@ Item {
       '  local mon = w.monitor',
       '  local outer = (before ~= after) and horizontal and mon and #col.windows == 1',
       '  local width = outer and edge or large',
+      '  if useFit then hl.config({scrolling={focus_fit_method=1}}) end',
       '  if math.abs(col.width-width) > 0.0005 then',
       '    hl.dispatch(hl.dsp.layout("colresize " .. width))',
       '  end',
       '  hl.dispatch(hl.dsp.layout("center"))',
-      '  if outer then',
+      '  if outer and before and useFit then',
       '    local usable = mon.mode.width - mon.reserved.left - mon.reserved.right',
       '    local shift = math.floor(usable * (1-width)/2 + 0.5)',
       '    if shift > 0 then',
-      '      hl.dispatch(hl.dsp.layout("move " .. (before and "+" or "-") .. shift))',
+      '      hl.dispatch(hl.dsp.layout("move +" .. shift))',
       '    end',
       '  end',
       'end'
@@ -277,7 +280,7 @@ Item {
       'local ws = w.workspace; local wasScrolling = ws.tiled_layout == "scrolling"; ' +
       'local width = "' + width.toFixed(3) + '"; ' +
       (service.configureMouseFocus
-        ? 'hl.config({scrolling={follow_focus=1, focus_fit_method=' + (service.focusMode === "fit" ? '1' : '0') + ', follow_min_visible=1.0}}); '
+        ? 'hl.config({scrolling={follow_focus=1, focus_fit_method=' + (service.focusMode === "center" ? '0' : '1') + ', follow_min_visible=1.0}}); '
         : '') +
       'if ws.tiled_layout ~= "scrolling" then ' +
         'hl.workspace_rule({workspace=tostring(ws.id), layout="scrolling"}); ' +
