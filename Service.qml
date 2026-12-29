@@ -336,6 +336,10 @@ Item {
         adaptiveFocusTimer.restart()
     }
     function onRawEvent(event) {
+      if (service.overviewOpen && event.name === "closewindow") {
+        service.removeOverviewEntry(event.data)
+        return
+      }
       // A new column can change which neighbors exist without changing focus.
       if (!service.overviewOpen && service.dragOwner === null && event.name === "openwindow" && service.focusMode === "adaptive" && service.configureMouseFocus)
         adaptiveFocusTimer.restart()
@@ -540,9 +544,13 @@ Item {
       var info = w.lastIpcObject || {}
       if (!addr || info.mapped === false) continue
       var at = info.at
+      var size = info.size
+      var width = size && size.length === 2 ? Number(size[0]) : 0
+      var height = size && size.length === 2 ? Number(size[1]) : 0
+      var aspect = isFinite(width) && isFinite(height) && width > 0 && height > 0 ? width / height : 1.5
       entries.push({
         address: addr, title: w.title || info.title || info.class || "Window",
-        app: info.class || "", toplevel: w,
+        app: info.class || "", toplevel: w, aspect: aspect,
         x: at && at.length === 2 ? Number(at[0]) : 0,
         y: at && at.length === 2 ? Number(at[1]) : 0,
         selected: addr === activeAddr
@@ -568,7 +576,8 @@ Item {
       entries: entries,
       rightInset: service.dragStep + 4,
       dismiss: function() { service.closeOverview() },
-      selectWindow: function(address) { service.activateOverviewWindow(address, wsId) }
+      selectWindow: function(address) { service.activateOverviewWindow(address, wsId) },
+      requestCloseWindow: function(address) { service.closeOverviewWindow(address, wsId) }
     })
   }
 
@@ -592,6 +601,29 @@ Item {
       'end'
     ].join("\n")
     Quickshell.execDetached(["hyprctl", "eval", code])
+  }
+
+  // Graceful close: exact address and workspace only. Keep the overview open
+  // until Hyprland confirms the window actually closed (an app can refuse).
+  function closeOverviewWindow(address, workspaceId) {
+    var addr = service.normalizedAddress(address)
+    if (!service.overviewOpen || !addr || !Number.isInteger(workspaceId) || workspaceId <= 0) return
+    var code = [
+      'local w=hl.get_window("address:' + addr + '")',
+      'if not w or not w.mapped or not w.workspace or w.workspace.id~=' + workspaceId + ' then return end',
+      'hl.dispatch(hl.dsp.window.close({window="address:' + addr + '"}))'
+    ].join("\n")
+    Quickshell.execDetached(["hyprctl", "eval", code])
+  }
+
+  function removeOverviewEntry(address) {
+    var addr = service.normalizedAddress(address)
+    var panel = overviewLoader.item
+    if (!service.overviewOpen || !addr || !panel) return
+    var remaining = panel.entries.filter(function(entry) { return entry.address !== addr })
+    if (remaining.length === panel.entries.length) return
+    if (!remaining.length) { service.closeOverview(); return }
+    panel.entries = remaining
   }
 
   Loader {
