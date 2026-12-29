@@ -219,24 +219,40 @@ Item {
       '  local expanded = force or math.abs(col.width-large)<=0.006 or math.abs(col.width-edge)<=0.006',
       '  local before, after, horizontal = false, false, true',
       '  local neighborWide = false',
+      '  local mon = w.monitor',
+      '  local leftVisible, rightVisible = false, false',
+      '  local viewLeft, viewRight, peek',
+      '  if mon and mon.position and mon.mode and mon.reserved then',
+      '    viewLeft = mon.position.x + mon.reserved.left',
+      '    viewRight = mon.position.x + mon.mode.width - mon.reserved.right',
+      '    peek = math.max(1, (viewRight-viewLeft)*0.03)',
+      '  end',
       '  for _, other in ipairs(ws:get_windows()) do',
       '    local ol = other.layout',
       '    local oc = ol and ol.column',
       '    if other.mapped and oc and type(oc.index) == "number" and oc.index ~= col.index then',
       '      if oc.index < col.index then before = true else after = true end',
-      '      if math.abs(oc.index-col.index)==1 and type(oc.width)=="number" and oc.width>cutoff then neighborWide = true end',
+      '      if math.abs(oc.index-col.index)==1 then',
+      '        if type(oc.width)=="number" and oc.width>cutoff then neighborWide = true end',
+      '        if peek then',
+      '          local visible = math.min(other.at.x+other.size.x,viewRight)-math.max(other.at.x,viewLeft)',
+      '          if visible>=math.min(peek,other.size.x) then',
+      '            if oc.index<col.index then leftVisible=true else rightVisible=true end',
+      '          end',
+      '        end',
+      '      end',
       '      local dx = math.abs(other.at.x + other.size.x/2 - w.at.x - w.size.x/2)',
       '      local dy = math.abs(other.at.y + other.size.y/2 - w.at.y - w.size.y/2)',
       '      if dx < dy then horizontal = false end',
       '    end',
       '  end',
       '  if not expanded then',
-      '    if before and after and horizontal and neighborWide and col.width<=cutoff then',
+      '    local missingPeek = peek and (not leftVisible or not rightVisible)',
+      '    if before and after and horizontal and (neighborWide or missingPeek) and col.width<=cutoff then',
       '      hl.dispatch(hl.dsp.layout("center"))',
       '    end',
       '    return',
       '  end',
-      '  local mon = w.monitor',
       '  local outer = (before ~= after) and horizontal and mon and #col.windows == 1',
       '  local width = outer and edge or large',
       '  if useFit then hl.config({scrolling={focus_fit_method=1}}) end',
@@ -296,7 +312,7 @@ Item {
   }
 
   // Re-align wide columns and center a narrow middle column if a wide
-  // immediate neighbor would hide the other side. Never resize normal columns.
+  // neighbor or insufficient visible area hides either side. Never resize normal columns.
   // Check the focused address in the compositor to reject stale requests.
   Timer {
     id: adaptiveFocusTimer
@@ -317,6 +333,11 @@ Item {
     target: Hyprland
     function onActiveToplevelChanged() {
       if (service.focusMode === "adaptive" && service.configureMouseFocus)
+        adaptiveFocusTimer.restart()
+    }
+    function onRawEvent(event) {
+      // A new column can change which neighbors exist without changing focus.
+      if (event.name === "openwindow" && service.focusMode === "adaptive" && service.configureMouseFocus)
         adaptiveFocusTimer.restart()
     }
   }
