@@ -51,7 +51,9 @@ Item {
   // This is a runtime compositor option, not a change to personal files.
   function applyClickFocus() {
     if (!service.configureMouseFocus || !service.clickToFocus) return
-    Quickshell.execDetached(["hyprctl", "eval", 'hl.config({input={follow_mouse=0, swallow_focus_click=true}})'])
+    var code = 'hl.config({input={follow_mouse=0, swallow_focus_click=true}})'
+    if (service.focusMode === "adaptive") code += '; hl.config({scrolling={focus_fit_method=1}})'
+    Quickshell.execDetached(["hyprctl", "eval", code])
   }
 
   FileView {
@@ -223,28 +225,16 @@ Item {
       '  if not col or type(col.index) ~= "number" or type(col.width) ~= "number" then return end',
       '  local expanded = force or math.abs(col.width-large)<=0.006 or math.abs(col.width-edge)<=0.006',
       '  local before, after, horizontal = false, false, true',
-      '  local neighborWide = false',
+      '  local neighborWide, smallPair = false, false',
       '  local mon = w.monitor',
-      '  local leftVisible, rightVisible = false, false',
-      '  local viewLeft, viewRight, peek',
-      '  if mon and mon.position and mon.mode and mon.reserved then',
-      '    viewLeft = mon.position.x + mon.reserved.left',
-      '    viewRight = mon.position.x + mon.mode.width - mon.reserved.right',
-      '    peek = math.max(1, (viewRight-viewLeft)*0.03)',
-      '  end',
       '  for _, other in ipairs(ws:get_windows()) do',
       '    local ol = other.layout',
       '    local oc = ol and ol.column',
       '    if other.mapped and oc and type(oc.index) == "number" and oc.index ~= col.index then',
       '      if oc.index < col.index then before = true else after = true end',
-      '      if math.abs(oc.index-col.index)==1 then',
-      '        if type(oc.width)=="number" and oc.width>cutoff then neighborWide = true end',
-      '        if peek then',
-      '          local visible = math.min(other.at.x+other.size.x,viewRight)-math.max(other.at.x,viewLeft)',
-      '          if visible>=math.min(peek,other.size.x) then',
-      '            if oc.index<col.index then leftVisible=true else rightVisible=true end',
-      '          end',
-      '        end',
+      '      if math.abs(oc.index-col.index)==1 and type(oc.width)=="number" and not other.hidden then',
+      '        if oc.width>cutoff then neighborWide=true',
+      '        elseif col.width<=cutoff and col.width+oc.width<=1.001 then smallPair=true end',
       '      end',
       '      local dx = math.abs(other.at.x + other.size.x/2 - w.at.x - w.size.x/2)',
       '      local dy = math.abs(other.at.y + other.size.y/2 - w.at.y - w.size.y/2)',
@@ -252,8 +242,10 @@ Item {
       '    end',
       '  end',
       '  if not expanded then',
-      '    local missingPeek = peek and (not leftVisible or not rightVisible)',
-      '    if before and after and horizontal and (neighborWide or missingPeek) and col.width<=cutoff then',
+      // Native fit already leaves a fully visible small column alone.
+      // Never reposition or refocus a small pair just to expose a peek.
+      '    if smallPair and horizontal then return end',
+      '    if before and after and horizontal and neighborWide and col.width<=cutoff then',
       '      hl.dispatch(hl.dsp.layout("center"))',
       '    end',
       '    return',
@@ -316,8 +308,8 @@ Item {
     ].join("\n") + "\n"
   }
 
-  // Re-align wide columns and center a narrow middle column if a wide
-  // neighbor or insufficient visible area hides either side. Never resize normal columns.
+  // Re-align wide columns; center a narrow middle column only if no fitting
+  // small neighbor exists. Native fit handles small pairs without pixel moves.
   // Check the focused address in the compositor to reject stale requests.
   Timer {
     id: adaptiveFocusTimer
@@ -492,7 +484,7 @@ Item {
 
   function updateDrag(owner, x) {
     if (service.dragOwner !== owner) return
-    var delta = service.dragLastX - x
+    var delta = x - service.dragLastX
     service.dragLastX = x
     service.dragPending = service.clamp(service.dragPending + delta, -4 * service.dragStep, 4 * service.dragStep)
     service.drainDrag()
