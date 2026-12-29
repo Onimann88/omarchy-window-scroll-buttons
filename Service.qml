@@ -20,6 +20,8 @@ Item {
   property bool clickToFocus: true
   property bool dragToScroll: true
   property int dragStep: 90
+  property bool overviewEnabled: true
+  property bool overviewOpen: false
 
   function readPreferences(raw) {
     var config = {}
@@ -41,6 +43,7 @@ Item {
     service.configureMouseFocus = config.configureMouseFocus !== false
     service.clickToFocus = config.clickToFocus !== false
     service.dragToScroll = config.dragToScroll !== false
+    service.overviewEnabled = config.overviewEnabled !== false
     var step = config.dragStep
     service.dragStep = typeof step === "number" && isFinite(step) && step >= 40 && step <= 240 ? Math.round(step) : 90
     service.applyClickFocus()
@@ -316,7 +319,7 @@ Item {
     interval: 120
     repeat: false
     onTriggered: {
-      if (service.dragOwner !== null || service.focusMode !== "adaptive" || !service.configureMouseFocus) return
+      if (service.overviewOpen || service.dragOwner !== null || service.focusMode !== "adaptive" || !service.configureMouseFocus) return
       var active = Hyprland.activeToplevel
       var addr = active ? service.normalizedAddress(active.address) : null
       if (!addr) return
@@ -329,12 +332,12 @@ Item {
   Connections {
     target: Hyprland
     function onActiveToplevelChanged() {
-      if (service.dragOwner === null && service.focusMode === "adaptive" && service.configureMouseFocus)
+      if (!service.overviewOpen && service.dragOwner === null && service.focusMode === "adaptive" && service.configureMouseFocus)
         adaptiveFocusTimer.restart()
     }
     function onRawEvent(event) {
       // A new column can change which neighbors exist without changing focus.
-      if (service.dragOwner === null && event.name === "openwindow" && service.focusMode === "adaptive" && service.configureMouseFocus)
+      if (!service.overviewOpen && service.dragOwner === null && event.name === "openwindow" && service.focusMode === "adaptive" && service.configureMouseFocus)
         adaptiveFocusTimer.restart()
     }
   }
@@ -523,6 +526,85 @@ Item {
     }
   }
 
+  // Overview is a separate, lazily loaded layer surface. No columns are
+  // resized and no focus is dispatched until a preview is explicitly selected.
+  function overviewEntries(workspaceId) {
+    var entries = []
+    var windows = Hyprland.toplevels.values
+    var active = Hyprland.activeToplevel
+    var activeAddr = active ? service.normalizedAddress(active.address) : null
+    for (var i = 0; i < windows.length; i++) {
+      var w = windows[i]
+      if (!w || !w.workspace || w.workspace.id !== workspaceId) continue
+      var addr = service.normalizedAddress(w.address)
+      var info = w.lastIpcObject || {}
+      if (!addr || info.mapped === false) continue
+      var at = info.at
+      entries.push({
+        address: addr, title: w.title || info.title || info.class || "Window",
+        app: info.class || "", toplevel: w,
+        x: at && at.length === 2 ? Number(at[0]) : 0,
+        y: at && at.length === 2 ? Number(at[1]) : 0,
+        selected: addr === activeAddr
+      })
+    }
+    entries.sort(function(a,b) { return a.x-b.x || a.y-b.y || a.address.localeCompare(b.address) })
+    return entries
+  }
+
+  function toggleOverview(screen) {
+    if (service.overviewOpen) { service.closeOverview(); return }
+    if (!service.overviewEnabled || service.dragOwner !== null || dragStepProc.running || !screen) return
+    var active = Hyprland.activeToplevel
+    if (!active || !active.workspace || !active.monitor || active.monitor.name !== screen.name) return
+    var wsId = active.workspace.id
+    if (!Number.isInteger(wsId) || wsId <= 0) return
+    var entries = service.overviewEntries(wsId)
+    if (!entries.length) return
+    service.overviewOpen = true
+    adaptiveFocusTimer.stop()
+    overviewLoader.setSource(Qt.resolvedUrl("WindowOverview.qml"), {
+      targetScreen: screen,
+      entries: entries,
+      rightInset: service.dragStep + 4,
+      dismiss: function() { service.closeOverview() },
+      selectWindow: function(address) { service.activateOverviewWindow(address, wsId) }
+    })
+  }
+
+  function closeOverview() {
+    service.overviewOpen = false
+    overviewLoader.source = ""
+  }
+
+  function activateOverviewWindow(address, workspaceId) {
+    var addr = service.normalizedAddress(address)
+    service.closeOverview()
+    if (!addr || !Number.isInteger(workspaceId) || workspaceId <= 0) return
+    // Re-resolve the address in the compositor; a closed/stale card is a no-op.
+    var code = [
+      'local w=hl.get_window("address:' + addr + '")',
+      'if not w or not w.mapped or not w.workspace or w.workspace.id~=' + workspaceId + ' then return end',
+      'hl.dispatch(hl.dsp.focus({window=w}))',
+      'local a=hl.get_active_window()',
+      'if a and a.address==w.address and not a.floating and a.fullscreen==0 and a.workspace.tiled_layout=="scrolling" then',
+      '  hl.dispatch(hl.dsp.layout("fit_into_view"))',
+      'end'
+    ].join("\n")
+    Quickshell.execDetached(["hyprctl", "eval", code])
+  }
+
+  Loader {
+    id: overviewLoader
+    // Missing or incompatible overview QML must not break normal navigation.
+    onStatusChanged: {
+      if (status === Loader.Error) {
+        console.warn("Window Scroll Buttons: could not load window overview")
+        Qt.callLater(service.closeOverview)
+      }
+    }
+  }
+
   // Fixed to the screen, so coordinates do not change as windows scroll.
   // No reserved space, no keyboard focus and no global mouse binding.
   Variants {
@@ -532,7 +614,7 @@ Item {
       id: dragGrip
       required property var modelData
       screen: modelData
-      visible: service.dragOwner === dragGrip || service.dragGripAvailable(modelData)
+      visible: !service.overviewOpen && (service.dragOwner === dragGrip || service.dragGripAvailable(modelData))
       anchors { bottom: true; right: true }
       margins.bottom: 2
       // Leave one full rightward drag step even when pressed at the right edge.
@@ -568,15 +650,16 @@ Item {
       MouseArea {
         id: dragMouse
         anchors.fill: parent
-        acceptedButtons: Qt.LeftButton
+        acceptedButtons: service.overviewEnabled ? (Qt.LeftButton | Qt.RightButton) : Qt.LeftButton
         hoverEnabled: true
         preventStealing: true
         cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-        onPressed: mouse => service.beginDrag(dragGrip, mouse.x)
+        onPressed: mouse => { if (mouse.button === Qt.LeftButton) service.beginDrag(dragGrip, mouse.x) }
         onPositionChanged: mouse => {
           if (pressed) service.updateDrag(dragGrip, mouse.x)
         }
-        onReleased: service.endDrag(dragGrip)
+        onReleased: mouse => { if (mouse.button === Qt.LeftButton) service.endDrag(dragGrip) }
+        onClicked: mouse => { if (mouse.button === Qt.RightButton) service.toggleOverview(dragGrip.screen) }
         onCanceled: service.endDrag(dragGrip)
       }
       Component.onDestruction: service.endDrag(dragGrip)

@@ -22,7 +22,7 @@ if [ -e "$target" ]; then
   echo "Target already exists; stop and inspect it first."
 else
   mkdir -p "$target" &&
-  cp manifest.json Service.qml LICENSE README.md "$target/" &&
+  cp manifest.json Service.qml WindowOverview.qml LICENSE README.md "$target/" &&
   omarchy restart shell &&
   omarchy plugin disable axel.window-close-buttons &&
   omarchy plugin enable io.github.onimann88.window-scroll-buttons &&
@@ -50,6 +50,7 @@ Your existing personal Groupbar configuration is left unchanged.
 - [ ] Test `clickToFocus: false` after a Hyprland reload and shell restart; verify that native mouse focus preferences remain unchanged.
 - [ ] Four or more horizontal columns: with the third column at normal width, open a fourth window. Focus the third from either side; no forced centering or pixel moves for a fitting small pair, even if an outer neighbor is hidden. Repeat with five columns and with a wide neighbor; use the grip to reach hidden windows. Confirm the first/last column placement and widths do not change unexpectedly.
 - [ ] Drag grip (bottom right, inset by one drag step): verify the grip is invisible at rest, appears on hover, stays visible during a drag and hides after leaving. Check that the top bar, window close buttons and bottom dock remain usable; confirm at least one rightward step is possible even from the grip's right edge. Then, on a horizontal scrolling workspace with at least two tiled windows, hold the left button and drag left/right across several thresholds, including outside the grip. Confirm dragging left focuses the window to the left and dragging right focuses the one to the right. Confirm sequential focus, reverse direction, no wrap at ends, no cursor warp, no extra steps after release, and no movement on a click or stationary hold. Test a rapid drag/release, cancellation and another workspace; normal application text selection and file dragging must remain unchanged. Hide the grip with dragToScroll: false and test fullscreen and non-scrolling layouts.
+- [ ] Right-click the grip with five or more windows (including offscreen windows and floating windows). Verify the overview contains every mapped window on the current workspace, displays available still previews and title fallbacks, and leaves original column widths unchanged. Right-click again or click the background to cancel without switching. Left-click an offscreen preview to focus it, reopen, test a stale/closed window, and verify normal scrolling and hover behavior afterward. No captured files should appear on disk. Disable overviewEnabled and confirm the usual left-button drag remains available.
 - [ ] Toggle back to 49% normal column width.
 - [ ] Restore the rightmost expanded column: its right edge should remain at the same normal screen margin, revealing more of its left neighbor while the restored window retains focus. Repeat with two and three columns, and ensure the pointer does not warp. Test restoring the first and middle columns as before.
 - [ ] Three horizontal columns: expand each; verify the first aligns left at 95%, the middle is centered at 90%, and the last aligns right at 95%. Switch between them using mouse and keyboard; allow for normal gaps. Confirm outer margins match the standard workspace border and the focused window does not change when re-aligning.
