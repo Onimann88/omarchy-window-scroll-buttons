@@ -1,7 +1,9 @@
 {
   "focusMode": "adaptive",
-  "expandedWidth": 0.90,
+  "expandedWidth": 0.9,
   "normalWidth": 0.49,
   "configureMouseFocus": true,
-  "clickToFocus": true
+  "clickToFocus": true,
+  "dragToScroll": true,
+  "dragStep": 90
 }

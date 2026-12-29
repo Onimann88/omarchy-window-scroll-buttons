@@ -18,6 +18,8 @@ Item {
   property real normalWidth: 0.49
   property bool configureMouseFocus: true
   property bool clickToFocus: true
+  property bool dragToScroll: true
+  property int dragStep: 90
 
   function readPreferences(raw) {
     var config = {}
@@ -38,6 +40,9 @@ Item {
       && small >= 0.1 && small < service.expandedWidth - 0.05 ? small : 0.49
     service.configureMouseFocus = config.configureMouseFocus !== false
     service.clickToFocus = config.clickToFocus !== false
+    service.dragToScroll = config.dragToScroll !== false
+    var step = config.dragStep
+    service.dragStep = typeof step === "number" && isFinite(step) && step >= 40 && step <= 240 ? Math.round(step) : 90
     service.applyClickFocus()
   }
 
@@ -319,7 +324,7 @@ Item {
     interval: 120
     repeat: false
     onTriggered: {
-      if (service.focusMode !== "adaptive" || !service.configureMouseFocus) return
+      if (service.dragOwner !== null || service.focusMode !== "adaptive" || !service.configureMouseFocus) return
       var active = Hyprland.activeToplevel
       var addr = active ? service.normalizedAddress(active.address) : null
       if (!addr) return
@@ -332,12 +337,12 @@ Item {
   Connections {
     target: Hyprland
     function onActiveToplevelChanged() {
-      if (service.focusMode === "adaptive" && service.configureMouseFocus)
+      if (service.dragOwner === null && service.focusMode === "adaptive" && service.configureMouseFocus)
         adaptiveFocusTimer.restart()
     }
     function onRawEvent(event) {
       // A new column can change which neighbors exist without changing focus.
-      if (event.name === "openwindow" && service.focusMode === "adaptive" && service.configureMouseFocus)
+      if (service.dragOwner === null && event.name === "openwindow" && service.focusMode === "adaptive" && service.configureMouseFocus)
         adaptiveFocusTimer.restart()
     }
   }
@@ -410,6 +415,174 @@ Item {
     repeat: true
     triggeredOnStart: true
     onTriggered: Hyprland.refreshToplevels()
+  }
+
+  // Drag navigation owns only the small fixed layer surface, never app input.
+  // Move one physical horizontal column per threshold; no wrap, no inertia.
+  // Keep a single subprocess in flight and discard any unconsumed distance
+  // immediately on release/cancel. The source workspace is checked in Lua.
+  property var dragOwner: null
+  property int dragWorkspaceId: 0
+  property real dragLastX: 0
+  property real dragPending: 0
+
+  function dragGripAvailable(screen) {
+    if (!service.dragToScroll || !service.configureMouseFocus || !service.clickToFocus) return false
+    var active = Hyprland.activeToplevel
+    if (!active || !active.workspace || !active.monitor || !screen
+      || active.monitor.name !== screen.name || active.workspace.hasFullscreen) return false
+    var info = active.lastIpcObject
+    if (!info || info.floating || info.fullscreen > 0 || info.fullscreenHandler !== "scrolling"
+      || !Number.isInteger(active.workspace.id) || active.workspace.id <= 0) return false
+    var count = 0
+    var windows = Hyprland.toplevels.values
+    for (var i = 0; i < windows.length; i++) {
+      var other = windows[i]
+      var oi = other.lastIpcObject
+      if (other.workspace && other.workspace.id === active.workspace.id && oi
+        && oi.mapped !== false && oi.hidden !== true && !oi.floating && ++count >= 2) return true
+    }
+    return false
+  }
+
+  function dragStepLua(workspaceId, direction) {
+    if (!Number.isInteger(workspaceId) || workspaceId <= 0 || (direction !== -1 && direction !== 1)) return ""
+    return (service.focusMode === "adaptive" ? service.adaptiveLua() : "") + [
+      'local w=hl.get_active_window()',
+      'if not w or w.floating or w.fullscreen>0 then return end',
+      'local ws=w.workspace',
+      'if not ws or ws.id~=' + workspaceId + ' or ws.special or ws.has_fullscreen or ws.tiled_layout~="scrolling" then return end',
+      'local l=w.layout; local col=l and l.column',
+      'if not col or type(col.index)~="number" then return end',
+      'local direction=' + direction,
+      'local target, bestY',
+      'for _, other in ipairs(ws:get_windows()) do',
+      '  local ol=other.layout; local oc=ol and ol.column',
+      '  if other.mapped and not other.hidden and not other.floating and oc and type(oc.index)=="number" and math.abs(oc.index-col.index)==1 then',
+      '    local dx=other.at.x+other.size.x/2-w.at.x-w.size.x/2',
+      '    local dy=math.abs(other.at.y+other.size.y/2-w.at.y-w.size.y/2)',
+      '    if dx*direction>dy and (not bestY or dy<bestY) then target=other; bestY=dy end',
+      '  end',
+      'end',
+      'if not target then return end',
+      'local oldWarps=hl.get_config("cursor.no_warps")',
+      'if type(oldWarps)~="boolean" then return end',
+      'hl.config({cursor={no_warps=true}})',
+      'local ok,err=pcall(function()',
+      '  hl.dispatch(hl.dsp.focus({window=target}))',
+      '  local active=hl.get_active_window()',
+      '  if not active or active.address~=target.address then return end',
+      '  hl.dispatch(hl.dsp.layout("fit_into_view"))',
+      (service.focusMode === "adaptive" ? '  adapt(active,false)' : ''),
+      'end)',
+      'hl.config({cursor={no_warps=oldWarps}})',
+      'if not ok then error(err) end'
+    ].join("\n")
+  }
+
+  function beginDrag(owner, x) {
+    if (service.dragOwner !== null || dragStepProc.running || !service.dragGripAvailable(owner.screen)) return
+    var active = Hyprland.activeToplevel
+    service.dragWorkspaceId = active.workspace.id
+    service.dragLastX = x
+    service.dragPending = 0
+    service.dragOwner = owner
+    adaptiveFocusTimer.stop()
+  }
+
+  function updateDrag(owner, x) {
+    if (service.dragOwner !== owner) return
+    var delta = service.dragLastX - x
+    service.dragLastX = x
+    service.dragPending = service.clamp(service.dragPending + delta, -4 * service.dragStep, 4 * service.dragStep)
+    service.drainDrag()
+  }
+
+  function endDrag(owner) {
+    if (service.dragOwner !== owner) return
+    service.dragOwner = null
+    service.dragPending = 0
+    service.dragWorkspaceId = 0
+  }
+
+  function drainDrag() {
+    if (service.dragOwner === null || dragStepProc.running || Math.abs(service.dragPending) < service.dragStep) return
+    var active = Hyprland.activeToplevel
+    if (!active || !active.workspace || active.workspace.id !== service.dragWorkspaceId) {
+      service.endDrag(service.dragOwner)
+      return
+    }
+    var direction = service.dragPending > 0 ? 1 : -1
+    service.dragPending -= direction * service.dragStep
+    var code = service.dragStepLua(service.dragWorkspaceId, direction)
+    if (!code) return
+    dragStepProc.command = ["hyprctl", "eval", code]
+    dragStepProc.running = true
+  }
+
+  Process {
+    id: dragStepProc
+    onExited: (exitCode, exitStatus) => {
+      if (exitCode !== 0) {
+        if (service.dragOwner !== null) service.endDrag(service.dragOwner)
+        return
+      }
+      Qt.callLater(service.drainDrag)
+    }
+  }
+
+  // Fixed to the screen, so coordinates do not change as windows scroll.
+  // No reserved space, no keyboard focus and no global mouse binding.
+  Variants {
+    model: Quickshell.screens
+
+    PanelWindow {
+      id: dragGrip
+      required property var modelData
+      screen: modelData
+      visible: service.dragOwner === dragGrip || service.dragGripAvailable(modelData)
+      anchors { bottom: true }
+      margins.bottom: 2
+      implicitWidth: 96
+      implicitHeight: 18
+      color: "transparent"
+      exclusionMode: ExclusionMode.Ignore
+      WlrLayershell.namespace: "omarchy-window-scroll-grip"
+      WlrLayershell.layer: WlrLayer.Top
+      WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+
+      Rectangle {
+        anchors.fill: parent
+        radius: height / 2
+        color: Color.background
+        border.color: dragMouse.containsMouse || dragMouse.pressed ? service.circleColor : service.inactiveBorderColor
+        border.width: 1
+
+        Text {
+          anchors.centerIn: parent
+          text: "‹  ···  ›"
+          font.pixelSize: 13
+          font.bold: true
+          color: dragMouse.pressed ? service.circleColor : Color.foreground
+        }
+      }
+
+      MouseArea {
+        id: dragMouse
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton
+        hoverEnabled: true
+        preventStealing: true
+        cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+        onPressed: mouse => service.beginDrag(dragGrip, mouse.x)
+        onPositionChanged: mouse => {
+          if (pressed) service.updateDrag(dragGrip, mouse.x)
+        }
+        onReleased: service.endDrag(dragGrip)
+        onCanceled: service.endDrag(dragGrip)
+      }
+      Component.onDestruction: service.endDrag(dragGrip)
+    }
   }
 
   Variants {

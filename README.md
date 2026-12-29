@@ -8,6 +8,7 @@ A mouse-first Omarchy shell plugin. Hover over the top-right corner of a window 
 - **×**: Close the selected window.
 - Click the visible part of a neighboring window to bring it into view, without entering true fullscreen. Pointer movement alone does not switch windows by default.
 - If a narrow middle column has a wide immediate neighbor or either neighbor is barely visible, adaptive mode centers it without changing its width, keeping both sides accessible regardless of column count.
+- **Drag to scroll:** hold the left mouse button on the small bottom-center grip and pull left/right to navigate successive columns. Release to stop. Normal app gestures remain unchanged.
 - Floating windows use Hyprland's normal maximize/restore behavior.
 - No separate package, native plugin, or root privileges required.
 
@@ -45,7 +46,9 @@ Example:
   "expandedWidth": 0.90,
   "normalWidth": 0.49,
   "configureMouseFocus": true,
-  "clickToFocus": true
+  "clickToFocus": true,
+  "dragToScroll": true,
+  "dragStep": 90
 }
 ```
 
@@ -56,6 +59,9 @@ Example:
 | normalWidth | 0.49 | Restored column width, at least 0.10 and at least 0.05 below expandedWidth |
 | configureMouseFocus | true | Apply runtime input and scrolling focus settings; allow adaptive re-alignment on focus changes |
 | clickToFocus | true | Apply Hyprland click-to-focus at plugin startup and on width toggles (requires configureMouseFocus); the first click on an unfocused window changes focus without activating content |
+
+| dragToScroll | true | Show the bottom-center navigation grip on a scrolling workspace with multiple tiled windows; requires clickToFocus and configureMouseFocus |
+| dragStep | 90 | Logical pixels of horizontal drag per column, 40–240 |
 
 Restart the shell after editing: `omarchy restart shell`. Invalid or missing settings fall back to defaults. Preferences are read-only to the plugin.
 
@@ -81,6 +87,7 @@ Then run `hyprctl reload`. This hides real group tabs too; grouping itself is no
 - The normal-width action is a fixed configurable fraction, not restoration of the previous arbitrary window geometry. In adaptive mode, restoring the rightmost horizontal column keeps its previous right edge when it was near the monitor's right edge; the preceding column becomes more visible. This requires the native fit policy and a single window in that column.
 - Adaptive mode uses the native scrolling column index and width. On Hyprland 0.57.2, it uses the native fit focus policy, explicitly centers the current column, and offsets only the trailing column by half of the remaining viewport. The native fit policy clamps the leading edge and also avoids centering normal-width windows. Wide columns matching the configured expanded or adaptive edge width re-align on focus changes; ordinary columns are not resized. A narrow middle column is centered on focus, restore or window creation if a direct neighbor is wide or less than 3% of the usable monitor width is visible on either side (capped at the neighbor's width). Normal columns with sufficient visible neighbors retain native fit behavior. Vertical and stacked columns fall back to centering rather than changing focus. With configureMouseFocus disabled, it does not change the native focus policy or apply the trailing-edge offset. The edge offset is approximate when monitor reservations or gaps differ; actual visible edge space depends on screen geometry, gaps, layout, and neighboring columns. With only one column, Hyprland may use the full screen width.
 - The optional mouse-focus behavior sets runtime scrolling options and, by default, global `input.follow_mouse=0` / `input.swallow_focus_click=true`. This affects all workspaces until a Hyprland config reload; no personal config files are written. To opt out, set `clickToFocus` to false and reload Hyprland before restarting the shell. The corner controls themselves no longer focus windows on hover. A workspace rule is set at runtime and may be reset by a reload.
+- Drag navigation is stepwise, not inertial. The grip is a fixed, non-reserving layer surface. Pull left to focus the next column to the right, and right to focus the one on the left. No wrapping at either end; a click without dragging does nothing. Release discards pending steps; a dispatched step can finish its normal animation. Horizontal columns only; no global mouse bindings or additional packages.
 - The width control acts on a scrolling column, so windows sharing a column may change width together.
 - Floating or special-workspace windows use standard maximize/restore instead.
 - Plugins run with the privileges of your user account. Review code before enabling any third-party plugin.
