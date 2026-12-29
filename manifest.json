@@ -1,12 +1,14 @@
 {
   "schemaVersion": 1,
-  "id": "axel.window-close-buttons",
-  "name": "Window Close Buttons",
-  "version": "1.0.4",
-  "author": "axelfontaine",
+  "id": "io.github.onimann88.window-scroll-buttons",
+  "name": "Window Scroll Buttons",
+  "version": "0.1.0",
+  "author": "Onimann88",
   "license": "MIT",
-  "description": "Adds close buttons to windows, enhancing usability and beginner-friendliness without sacrificing esthetics. Hover over a window's top-right corner and a small close button appears. Click it to close the window.",
-  "kinds": ["service"],
+  "description": "Theme-aware hover buttons to close windows and expand tiled windows into a wide scrolling column, leaving neighboring windows accessible by mouse.",
+  "kinds": [
+    "service"
+  ],
   "keepLoaded": true,
   "entryPoints": {
     "service": "Service.qml"

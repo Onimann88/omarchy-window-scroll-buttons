@@ -1,4 +1,4 @@
-// Hover a window's top-right corner to reveal a small close button.
+// Window Scroll Buttons — derived from Axel Fontaine's Window Close Buttons (MIT).
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -11,6 +11,35 @@ Item {
 
   // Injected by omarchy-shell (the first-party service loader).
   property var shell: null
+
+  // Personal preferences are read only; missing/invalid values use defaults.
+  property real expandedWidth: 0.96
+  property real normalWidth: 0.49
+  property bool configureMouseFocus: true
+
+  function readPreferences(raw) {
+    var config = {}
+    try {
+      config = JSON.parse(raw || "{}")
+      if (!config || typeof config !== "object" || Array.isArray(config)) config = {}
+    } catch (e) {
+      console.warn("Window Scroll Buttons: invalid preferences; using defaults")
+    }
+    var large = config.expandedWidth
+    var small = config.normalWidth
+    service.expandedWidth = typeof large === "number" && isFinite(large)
+      && large >= 0.6 && large <= 0.98 ? large : 0.96
+    service.normalWidth = typeof small === "number" && isFinite(small)
+      && small >= 0.1 && small < service.expandedWidth - 0.05 ? small : 0.49
+    service.configureMouseFocus = config.configureMouseFocus !== false
+  }
+
+  FileView {
+    path: Quickshell.env("HOME") + "/.config/omarchy/window-scroll-buttons.json"
+    printErrors: false
+    onLoaded: service.readPreferences(text())
+    onLoadFailed: service.readPreferences("{}")
+  }
 
   // "general:gaps_in" is Hyprland's own name for the space between tiled
   // windows, fetched the same way Commons/Style.qml fetches gaps_out. That
@@ -27,6 +56,7 @@ Item {
   // protrusion at exactly cornerGapRadius, same as an unshifted circle would.
   readonly property int circleRadius: Math.round(service.cornerGapRadius * 1.5)
   readonly property int circleSize: service.circleRadius * 2
+  readonly property int buttonStep: service.circleSize + 4
   // Distance the circle's center is pulled in from the window corner, along
   // both axes (a circle centered exactly on the corner splits 50/50).
   readonly property int circleInset: Math.round(service.circleRadius / 3)
@@ -150,6 +180,44 @@ Item {
   // yet). A selector that matches nothing (window already gone) resolves to
   // null and is a no-op, so a stale address never falls back to focus.
   // Never call this without a valid address: bail out instead.
+  // Target the clicked window, not whichever window happened to be focused.
+  // Tiled windows get a wide scrolling column; floating and special-workspace
+  // windows retain the ordinary Hyprland maximize behavior.
+  function toggleColWidth(addr, fullscreen, ratio) {
+    var normalized = service.normalizedAddress(addr)
+    if (!normalized) return
+
+    var cutoff = (service.expandedWidth + service.normalWidth) / 2
+    var width = ratio > cutoff ? service.normalWidth : service.expandedWidth
+
+    var code =
+      'local w = hl.get_window("address:' + normalized + '"); ' +
+      'if not w then return end; ' +
+      'if w.fullscreen > 0 then ' +
+        'hl.dispatch(hl.dsp.window.fullscreen({window=w, mode="' +
+        (fullscreen ? "fullscreen" : "maximized") +
+        '", action="unset"})); return; end; ' +
+      'if w.floating or not w.workspace or w.workspace.id <= 0 then ' +
+        'hl.dispatch(hl.dsp.window.fullscreen({window=w, mode="maximized", action="toggle"})); return; end; ' +
+      'local ws = w.workspace; ' +
+      'local width = "' + width.toFixed(3) + '"; ' +
+      (service.configureMouseFocus
+        ? 'hl.config({scrolling={follow_focus=1, focus_fit_method=1, follow_min_visible=1.0}}); '
+        : '') +
+      'if ws.tiled_layout ~= "scrolling" then ' +
+        'hl.workspace_rule({workspace=tostring(ws.id), layout="scrolling"}); ' +
+        'width = "' + service.expandedWidth.toFixed(3) + '"; end; ' +
+      'local active = hl.get_active_window(); ' +
+      'if not active or active.address ~= w.address then ' +
+        'hl.dispatch(hl.dsp.focus({window=w})); end; ' +
+      'active = hl.get_active_window(); ' +
+      'if not active or active.address ~= w.address then return end; ' +
+      'if active.workspace.tiled_layout ~= "scrolling" then return end; ' +
+      'hl.dispatch(hl.dsp.layout("colresize " .. width));'
+
+    Quickshell.execDetached(["hyprctl", "eval", code])
+  }
+
   function closeWindow(addr) {
     var normalized = service.normalizedAddress(addr)
     if (!normalized) return
@@ -235,6 +303,10 @@ Item {
         && info !== null && info.mapped !== false && info.hidden !== true
         && info.at && info.at.length === 2 && info.size && info.size.length === 2
         && targetScreen !== null
+        && info.at[0] + info.size[0] > targetScreen.x
+        && info.at[0] + info.size[0] <= targetScreen.x + targetScreen.width + 2
+        && info.at[1] + info.size[1] > targetScreen.y
+        && info.at[1] < targetScreen.y + targetScreen.height
       // Pressing on the circle and dragging off before releasing leaves
       // HoverHandler.hovered stuck at its pre-drag value — Qt only
       // re-evaluates hover on the next real pointer move, not on release —
@@ -248,7 +320,7 @@ Item {
       visible: showable
       color: "transparent"
 
-      WlrLayershell.namespace: "omarchy-window-close-button"
+      WlrLayershell.namespace: "omarchy-window-scroll-buttons"
       // Top, not Overlay: still above every window (including a maximized
       // one), but below the shell's own Overlay surfaces such as notification
       // toasts, so a toast covering a window's corner keeps the hover and
@@ -263,7 +335,14 @@ Item {
       WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
       exclusionMode: ExclusionMode.Ignore
 
-      implicitWidth: service.hitSize
+      readonly property bool showMaxButton: showable
+        && info.size[0] >= service.buttonStep + service.circleSize
+        && circleCenterX >= circleReach + service.buttonStep
+
+      readonly property int buttonPanelWidth: service.hitSize
+        + (showMaxButton ? service.buttonStep : 0)
+
+      implicitWidth: buttonPanelWidth
       implicitHeight: service.hitSize
 
       // Where the circle's center wants to be, in screen-local coordinates:
@@ -288,7 +367,10 @@ Item {
         ? service.clamp(Math.round(info.at[1] - targetScreen.y + service.circleInset),
             circleReach, screenHeight - circleReach)
         : 0
-      readonly property int panelLeft: service.clamp(circleCenterX - service.hitSize / 2, 0, screenWidth - service.hitSize)
+      readonly property int panelLeft: service.clamp(
+        circleCenterX - service.hitSize / 2
+          - (showMaxButton ? service.buttonStep : 0),
+        0, Math.max(0, screenWidth - buttonPanelWidth))
       readonly property int panelTop: service.clamp(circleCenterY - service.hitSize / 2, 0, screenHeight - service.hitSize)
 
       anchors { left: true; top: true }
@@ -375,6 +457,92 @@ Item {
           color: service.glyphColor
           font.pixelSize: parent.width * 0.6
           font.bold: true
+        }
+      }
+
+      Rectangle {
+        id: maxCircle
+        visible: cornerWindow.showMaxButton
+        // Centered on the (inset, on-screen-clamped) point computed above,
+        // relative to wherever the hit box itself ended up.
+        x: cornerWindow.circleCenterX - cornerWindow.panelLeft - service.circleRadius - service.buttonStep
+        y: cornerWindow.circleCenterY - cornerWindow.panelTop - service.circleRadius
+        width: service.circleSize
+        height: service.circleSize
+        radius: width / 2
+        // maxTap's own point stays accurate through a drag even once the
+        // pointer leaves the maxCircle (same reasoning as forceHidden above),
+        // so it's what decides the pressed state rather than maxHover.
+        readonly property bool pressedInside: maxTap.pressed
+          && maxTap.point.position.x >= 0 && maxTap.point.position.y >= 0
+          && maxTap.point.position.x <= width && maxTap.point.position.y <= height
+        readonly property color pressedFillColor: service.mixColor(service.circleColor, Color.background, 0.5)
+        readonly property color hoverFillColor: service.mixColor(pressedFillColor, Color.background, 0.5)
+        // Idle (revealed but not precisely targeted) shows the theme's own
+        // background fill, same as everything else in the shell; hovering
+        // the maxCircle dims it toward hoverFillColor, and holding the button
+        // down over it goes to the stronger pressedFillColor, leaving the
+        // glyph's own color untouched throughout.
+        color: pressedInside ? pressedFillColor : (maxHover.hovered ? hoverFillColor : Color.background)
+        border.color: cornerWindow.isActiveWindow ? service.circleColor : service.inactiveBorderColor
+        border.width: service.borderSize
+        opacity: (hover.hovered && !cornerWindow.forceHidden) ? 1 : 0
+        scale: hover.hovered ? 1 : 0.7
+
+        Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
+        Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
+        Behavior on color { ColorAnimation { duration: 80 } }
+
+        HoverHandler {
+          id: maxHover
+          cursorShape: Qt.PointingHandCursor
+          onHoveredChanged: {
+            if (!hovered || !cornerWindow.modelData) return
+            var addr = cornerWindow.modelData.address
+            if (Hyprland.activeToplevel && Hyprland.activeToplevel.address === addr) return
+            service.focusWindow(addr)
+          }
+        }
+
+        // Scoped to the maxCircle itself (not the wider hit box the outer
+        // HoverHandler above uses just to reveal it) so a click landing in
+        // the hit box but outside the visible button doesn't resize anything.
+        TapHandler {
+          id: maxTap
+          acceptedButtons: Qt.LeftButton
+          // Resize on release, and only if the release still lands on the
+          // maxCircle — pressing down then dragging off before letting go
+          // shouldn't resize anything.
+          gesturePolicy: TapHandler.ReleaseWithinBounds
+          onTapped: service.toggleColWidth(
+              cornerWindow.modelData.address,
+              cornerWindow.trueFullscreen,
+              cornerWindow.info.size[0] /
+                Math.max(1, cornerWindow.screenWidth)
+            )
+          // ReleaseWithinBounds keeps this grab (and point tracking) through
+          // the whole drag even once the pointer leaves the maxCircle, so its
+          // own release position is reliable ground truth for "did the
+          // pointer end up outside the corner window entirely" — unlike
+          // hover.hovered, which goes stale during the same drag.
+          onPressedChanged: {
+            if (pressed) return
+            var absX = maxCircle.x + maxTap.point.position.x
+            var absY = maxCircle.y + maxTap.point.position.y
+            if (absX < 0 || absY < 0 || absX > cornerWindow.width || absY > cornerWindow.height) {
+              cornerWindow.forceHidden = true
+            }
+          }
+        }
+
+        Rectangle {
+          anchors.centerIn: parent
+          width: Math.round(parent.width * 0.42)
+          height: width
+          color: "transparent"
+          border.color: service.glyphColor
+          border.width: Math.max(1, service.borderSize)
+          radius: 1
         }
       }
     }

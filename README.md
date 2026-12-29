@@ -1,33 +1,104 @@
-# Window Close Buttons
+# Window Scroll Buttons
 
-As simple as it sounds: an [Omarchy](https://omarchy.org) shell plugin that adds close buttons to windows, enhancing usability and beginner-friendliness without sacrificing esthetics.
+A mouse-first Omarchy shell plugin. Hover over the top-right corner of a window to reveal two small, theme-aware circular controls.
 
-Hover over a window's top-right corner and a small close button appears. Click it to close the window.
+![Illustrated preview (not a screenshot)](preview.png)
 
-<img width="3840" height="2160" alt="image" src="https://github.com/user-attachments/assets/a5999c1a-893a-4a02-a337-e3244e564c40" />
+- **□**: Expand a tiled window to 96% of the scrolling workspace width; click again to return to the normal 49% column width.
+- **×**: Close the selected window.
+- Click the visible part of a neighboring window to bring it into view, without entering true fullscreen.
+- Floating windows use Hyprland's normal maximize/restore behavior.
+- No separate package, native plugin, or root privileges required.
 
-It's easily discoverable without visual clutter and it follows the current theme as expected.
+## Project status
 
-## See it in action
+**0.1.0 – development preview, not a stable release.** The original customization was reported working on two Omarchy systems by Onimann88 (Intel and AMD); the packaged version and its new optional JSON preferences still need a live test. Target environment: Omarchy 4.6.x and Hyprland 0.57.2. Other versions, monitor arrangements, and edge cases are not claimed as supported yet.
 
-https://github.com/user-attachments/assets/89a5e81f-2f21-4c6a-8aef-272098677c93
+## Installation
 
-## Install
+Once the tested version has been merged into the default branch, review its source, then disable the original close-buttons plugin if installed and add this one:
 
+```bash
+omarchy plugin disable axel.window-close-buttons
+omarchy plugin add https://github.com/Onimann88/omarchy-window-scroll-buttons.git --enable
 ```
-omarchy plugin add https://github.com/axelfontaine/omarchy-window-close-buttons.git --enable
+
+Skip the first line if the original plugin is not installed. Do not enable both plugins simultaneously. Do not run the add command against the default branch until the development version has been merged; the default branch currently contains Axel's original plugin.
+
+For the pre-release local test from the development branch, see [TESTING.md](TESTING.md).
+
+## Preferences (optional)
+
+Defaults work without any configuration. To customize them without modifying the Git checkout, create this optional user-owned file:
+
+```bash
+mkdir -p ~/.config/omarchy
+cp -n config.example.json ~/.config/omarchy/window-scroll-buttons.json
 ```
+
+Example:
+
+```json
+{
+  "expandedWidth": 0.96,
+  "normalWidth": 0.49,
+  "configureMouseFocus": true
+}
+```
+
+| Key | Default | Description |
+|---|---:|---|
+| expandedWidth | 0.96 | Large column width, 0.60–0.98 |
+| normalWidth | 0.49 | Restored column width, at least 0.10 and at least 0.05 below expandedWidth |
+| configureMouseFocus | true | Apply scrolling focus settings when expanding/restoring a tiled window |
+
+Restart the shell after editing: `omarchy restart shell`. Invalid or missing settings fall back to defaults. Preferences are read-only to the plugin.
+
+### Optional: hide Hyprland group bars
+
+The plugin does not change your personal configuration on disk. If you also want to hide group titlebars, optionally add the following to your own `~/.config/hypr/looknfeel.lua`:
+
+```lua
+hl.config({
+  group = {
+    groupbar = {
+      enabled = false,
+    },
+  },
+})
+```
+
+Then run `hyprctl reload`. This hides real group tabs too; grouping itself is not disabled. To keep multi-window group tabs, try `disable_when_only = true` instead. Neither change is required to use this plugin.
+
+## Behavior and limitations
+
+- The first expand on a non-scrolling tiled workspace changes that workspace to the scrolling layout; the normal-width button stays in scrolling mode. Other workspaces are not switched.
+- The normal-width action is a fixed configurable fraction, not restoration of the previous arbitrary window geometry.
+- Actual visible edge space depends on screen geometry, gaps, layout, and neighboring columns. With only one column, Hyprland may use the full screen width.
+- The optional mouse-focus behavior sets runtime scrolling options (also affecting other scrolling workspaces until a config reload); no personal config files are written. A workspace rule is set at runtime and may be reset by a reload.
+- The width control acts on a scrolling column, so windows sharing a column may change width together.
+- Floating or special-workspace windows use standard maximize/restore instead.
+- Plugins run with the privileges of your user account. Review code before enabling any third-party plugin.
 
 ## Uninstall
 
+```bash
+omarchy plugin remove io.github.onimann88.window-scroll-buttons
 ```
-omarchy plugin remove axel.window-close-buttons
+
+If you want the old plugin back, enable it separately if still installed:
+
+```bash
+omarchy plugin enable axel.window-close-buttons
+omarchy restart shell
 ```
 
-## Dependencies
+Use Omarchy's workspace layout switch to return to Dwindle if desired. Reload Hyprland to reset runtime settings. Optional user-owned preferences or groupbar overrides need to be removed manually if you no longer want them.
 
-No external dependencies
+## Credits and license
 
-## License
+This independent project builds on [Window Close Buttons](https://github.com/axelfontaine/omarchy-window-close-buttons) by **Axel Fontaine**. The original theme-aware corner overlay and close behavior remain central to this implementation.
 
-MIT
+Scrolling expansion, width controls and documentation are maintained by **Onimann88**. Developed with AI assistance, guided and tested locally by Onimann88.
+
+MIT — see [LICENSE](LICENSE). The original copyright and permission notice are preserved verbatim. This is an unofficial community project, not affiliated with or endorsed by Omarchy or Axel Fontaine.

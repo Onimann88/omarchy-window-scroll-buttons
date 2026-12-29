@@ -1,0 +1,67 @@
+# Local test and release checklist
+
+## Local installation (before GitHub publication)
+On an Omarchy machine, clone the development branch into a fresh directory, or extract the draft archive:
+
+```bash
+git clone --branch development https://github.com/Onimann88/omarchy-window-scroll-buttons.git
+cd omarchy-window-scroll-buttons
+```
+
+From the project directory:
+
+```bash
+omarchy plugin validate .
+```
+
+If validation reports an error, stop. The following creates a separate local plugin folder, without overwriting the working original.
+
+```bash
+target="$HOME/.config/omarchy/plugins/io.github.onimann88.window-scroll-buttons"
+if [ -e "$target" ]; then
+  echo "Target already exists; stop and inspect it first."
+else
+  mkdir -p "$target" &&
+  cp manifest.json Service.qml LICENSE README.md "$target/" &&
+  omarchy restart shell &&
+  omarchy plugin disable axel.window-close-buttons &&
+  omarchy plugin enable io.github.onimann88.window-scroll-buttons &&
+  omarchy restart shell
+fi
+```
+
+If activation fails, disable the new plugin, enable the original, and restart the shell. Skip the original-disable command when testing on a system where the original is not installed. A local hand-made folder must be removed through Omarchy before installing the Git-managed version with the same ID.
+
+```bash
+omarchy plugin disable io.github.onimann88.window-scroll-buttons
+omarchy plugin enable axel.window-close-buttons
+omarchy restart shell
+```
+
+Your existing personal Groupbar configuration is left unchanged.
+
+## Smoke-test checklist
+
+- [ ] Both controls appear only on hover, with matching theme colors.
+- [ ] Square is centered; clicking the square does not close the window.
+- [ ] Two tiled windows: expand the active window, click neighboring visible sliver, switch back.
+- [ ] Toggle back to 49% normal column width.
+- [ ] A third window or column remains accessible via the scrolling layout.
+- [ ] Closing a specific window never closes a different one.
+- [ ] Fullscreen and floating windows continue to behave as documented.
+- [ ] Small windows, multiple monitors and display scaling do not show unwanted offscreen corner controls.
+- [ ] Disable plugin, restart shell, restore original plugin.
+- [ ] Optional JSON preferences: try 0.90 / 0.50, invalid JSON, and no preference file.
+- [ ] Check the shell log for errors after every test.
+- [ ] Run native `omarchy plugin validate .` and `qmllint -I "$OMARCHY_PATH/shell" Service.qml` if the installation supplies qmllint and the import path.
+
+## Release steps (not performed yet)
+
+1. Run the above on both tested machines; record Omarchy, Hyprland, and Quickshell versions.
+2. Replace the illustrative preview.png with a sanitized real screenshot if available. Do not include private browser tabs, files, account data, or other identifying information.
+3. The GitHub fork has been created at https://github.com/Onimann88/omarchy-window-scroll-buttons. Preserve the original history and LICENSE.
+4. Review the development branch changes, run the tests and merge into main only after approval.
+5. Test installation from the public repo and tag a release only after successful live verification.
+6. Optionally submit the public GitHub repository to https://plugins.omarchy.org/publish.html for marketplace review.
+
+The original plugin was fetched as version 1.0.4. This candidate keeps its MIT license unchanged. The packaged version is not yet a verified release.
