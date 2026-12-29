@@ -44,7 +44,10 @@ Your existing personal Groupbar configuration is left unchanged.
 
 - [ ] Both controls appear only on hover, with matching theme colors.
 - [ ] Square is centered; clicking the square does not close the window.
-- [ ] Two tiled windows: expand the active window, click neighboring visible sliver, switch back.
+- [ ] Two tiled windows: expand the active window; moving the mouse across a visible neighboring sliver or its corner controls must not change focus or scroll. Click the neighbor once to focus it without activating its content, then switch back.
+- [ ] Three columns, both outer columns expanded, middle normal: click the middle from either outer column. Both outer columns must remain visible and the middle must stay at its normal width. Restore an expanded middle column and verify the same behavior.
+- [ ] Three normal-width columns: focus changes must not resize or forcibly center them.
+- [ ] Test `clickToFocus: false` after a Hyprland reload and shell restart; verify that native mouse focus preferences remain unchanged.
 - [ ] Toggle back to 49% normal column width.
 - [ ] Three horizontal columns: expand each; verify the first aligns left at 95%, the middle is centered at 90%, and the last aligns right at 95%. Switch between them using mouse and keyboard; allow for normal gaps. Confirm outer margins match the standard workspace border and the focused window does not change when re-aligning.
 - [ ] Close the middle/outer window and switch focus; an already-expanded column adjusts to its new position. Open another window and check that normal-width columns are not resized on focus.

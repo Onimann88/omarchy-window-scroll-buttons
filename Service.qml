@@ -17,6 +17,7 @@ Item {
   property real expandedWidth: 0.90
   property real normalWidth: 0.49
   property bool configureMouseFocus: true
+  property bool clickToFocus: true
 
   function readPreferences(raw) {
     var config = {}
@@ -36,6 +37,16 @@ Item {
     service.normalWidth = typeof small === "number" && isFinite(small)
       && small >= 0.1 && small < service.expandedWidth - 0.05 ? small : 0.49
     service.configureMouseFocus = config.configureMouseFocus !== false
+    service.clickToFocus = config.clickToFocus !== false
+    service.applyClickFocus()
+  }
+
+  // Native input policy: pointer travel alone never selects a window.
+  // The initial click selects it without activating a control underneath.
+  // This is a runtime compositor option, not a change to personal files.
+  function applyClickFocus() {
+    if (!service.configureMouseFocus || !service.clickToFocus) return
+    Quickshell.execDetached(["hyprctl", "eval", 'hl.config({input={follow_mouse=0, swallow_focus_click=true}})'])
   }
 
   FileView {
@@ -197,6 +208,7 @@ Item {
       'local large = ' + service.expandedWidth.toFixed(3),
       'local edge = (1 + large) / 2',
       'local useFit = ' + (service.configureMouseFocus ? 'true' : 'false'),
+      'local cutoff = ' + ((service.expandedWidth + service.normalWidth) / 2).toFixed(3),
       'local function adapt(w, force)',
       '  if not w or w.floating or w.fullscreen > 0 then return end',
       '  local ws = w.workspace',
@@ -204,17 +216,25 @@ Item {
       '  local l = w.layout',
       '  local col = l and l.column',
       '  if not col or type(col.index) ~= "number" or type(col.width) ~= "number" then return end',
-      '  if not force and math.abs(col.width-large)>0.006 and math.abs(col.width-edge)>0.006 then return end',
+      '  local expanded = force or math.abs(col.width-large)<=0.006 or math.abs(col.width-edge)<=0.006',
       '  local before, after, horizontal = false, false, true',
+      '  local neighborWide = false',
       '  for _, other in ipairs(ws:get_windows()) do',
       '    local ol = other.layout',
       '    local oc = ol and ol.column',
       '    if other.mapped and oc and type(oc.index) == "number" and oc.index ~= col.index then',
       '      if oc.index < col.index then before = true else after = true end',
+      '      if math.abs(oc.index-col.index)==1 and type(oc.width)=="number" and oc.width>cutoff then neighborWide = true end',
       '      local dx = math.abs(other.at.x + other.size.x/2 - w.at.x - w.size.x/2)',
       '      local dy = math.abs(other.at.y + other.size.y/2 - w.at.y - w.size.y/2)',
       '      if dx < dy then horizontal = false end',
       '    end',
+      '  end',
+      '  if not expanded then',
+      '    if before and after and horizontal and neighborWide and col.width<=cutoff then',
+      '      hl.dispatch(hl.dsp.layout("center"))',
+      '    end',
+      '    return',
       '  end',
       '  local mon = w.monitor',
       '  local outer = (before ~= after) and horizontal and mon and #col.windows == 1',
@@ -235,7 +255,8 @@ Item {
     ].join("\n") + "\n"
   }
 
-  // Re-align already-wide columns after focus changes, not normal columns.
+  // Re-align wide columns and center a narrow middle column if a wide
+  // immediate neighbor would hide the other side. Never resize normal columns.
   // Check the focused address in the compositor to reject stale requests.
   Timer {
     id: adaptiveFocusTimer
@@ -269,6 +290,8 @@ Item {
 
     var code =
       (service.focusMode === "adaptive" ? service.adaptiveLua() : "") +
+      (service.configureMouseFocus && service.clickToFocus
+        ? 'hl.config({input={follow_mouse=0, swallow_focus_click=true}}); ' : '') +
       'local w = hl.get_window("address:' + normalized + '"); ' +
       'if not w then return end; ' +
       'if w.fullscreen > 0 then ' +
@@ -294,7 +317,7 @@ Item {
       'local l = active.layout; if wasScrolling and l and l.column and type(l.column.width) == "number" then ' +
       'if l.column.width > ' + cutoff.toFixed(3) + ' then width = "' + service.normalWidth.toFixed(3) + '" else width = "' + service.expandedWidth.toFixed(3) + '" end; end; ' +
       (service.focusMode === "adaptive"
-        ? 'if tonumber(width) > ' + cutoff.toFixed(3) + ' then adapt(active, true); else hl.dispatch(hl.dsp.layout("colresize " .. width)); end;'
+        ? 'if tonumber(width) > ' + cutoff.toFixed(3) + ' then adapt(active, true); else hl.dispatch(hl.dsp.layout("colresize " .. width)); adapt(active, false); end;'
         : 'hl.dispatch(hl.dsp.layout("colresize " .. width));')
 
     Quickshell.execDetached(["hyprctl", "eval", code])
@@ -304,31 +327,6 @@ Item {
     var normalized = service.normalizedAddress(addr)
     if (!normalized) return
     Quickshell.execDetached(["hyprctl", "dispatch", "hl.dsp.window.close({ window = \"address:" + normalized + "\" })"])
-  }
-
-  // hl.dsp.focus's "address" key isn't recognized (verified against this
-  // install: hl.focus only accepts direction/monitor/window/urgent_or_last/
-  // last) — the working form reuses classic Hyprland's "address:0x.."
-  // window-selector syntax under the "window" key instead.
-  //
-  // Focusing this way normally warps the system cursor to the window's
-  // center, which is wrong for a hover-triggered focus: the pointer is
-  // already exactly where the user put it. Restoring the cursor's position
-  // afterwards can't reliably beat that warp (it isn't synchronous with the
-  // dispatch reply), so instead cursor:no_warps is toggled on for just the
-  // dispatch's duration — config changes apply immediately, so there's no
-  // warp to undo in the first place. The captured original value is
-  // restored after (rather than hardcoding false) so this is a no-op for
-  // anyone who already runs with no_warps set.
-  function focusWindow(addr) {
-    var normalized = service.normalizedAddress(addr)
-    if (!normalized) return
-    var script = "addr=\"$1\"; "
-      + "orig=false; hyprctl -j getoption cursor:no_warps | grep -q '\"bool\": true' && orig=true; "
-      + "hyprctl eval 'hl.config({ cursor = { no_warps = true } })' >/dev/null; "
-      + "hyprctl dispatch \"hl.dsp.focus({ window = \\\"address:$addr\\\" })\"; "
-      + "hyprctl eval \"hl.config({ cursor = { no_warps = $orig } })\" >/dev/null"
-    Quickshell.execDetached(["bash", "-lc", script, "bash", normalized])
   }
 
   function screenForMonitor(monitor) {
@@ -499,12 +497,6 @@ Item {
         HoverHandler {
           id: innerHover
           cursorShape: Qt.PointingHandCursor
-          onHoveredChanged: {
-            if (!hovered || !cornerWindow.modelData) return
-            var addr = cornerWindow.modelData.address
-            if (Hyprland.activeToplevel && Hyprland.activeToplevel.address === addr) return
-            service.focusWindow(addr)
-          }
         }
 
         // Scoped to the circle itself (not the wider hit box the outer
@@ -578,12 +570,6 @@ Item {
         HoverHandler {
           id: maxHover
           cursorShape: Qt.PointingHandCursor
-          onHoveredChanged: {
-            if (!hovered || !cornerWindow.modelData) return
-            var addr = cornerWindow.modelData.address
-            if (Hyprland.activeToplevel && Hyprland.activeToplevel.address === addr) return
-            service.focusWindow(addr)
-          }
         }
 
         // Scoped to the maxCircle itself (not the wider hit box the outer

@@ -6,7 +6,8 @@ A mouse-first Omarchy shell plugin. Hover over the top-right corner of a window 
 
 - **□**: Expand a tiled window adaptively: 90% in the middle, 95% at either end of a horizontal scrolling tape; click again to return to the normal 49% column width.
 - **×**: Close the selected window.
-- Click the visible part of a neighboring window to bring it into view, without entering true fullscreen.
+- Click the visible part of a neighboring window to bring it into view, without entering true fullscreen. Pointer movement alone does not switch windows by default.
+- If a narrow middle column has a wide immediate neighbor, adaptive mode centers it without changing its width, keeping both sides accessible.
 - Floating windows use Hyprland's normal maximize/restore behavior.
 - No separate package, native plugin, or root privileges required.
 
@@ -43,7 +44,8 @@ Example:
   "focusMode": "adaptive",
   "expandedWidth": 0.90,
   "normalWidth": 0.49,
-  "configureMouseFocus": true
+  "configureMouseFocus": true,
+  "clickToFocus": true
 }
 ```
 
@@ -52,7 +54,8 @@ Example:
 | focusMode | adaptive | `adaptive`: center middle columns and align outer columns; `center`: center all; `fit`: preserve the original one-sided fitting behavior |
 | expandedWidth | 0.90 (0.96 in fit mode) | Large column width, 0.60–0.98; adaptive outer width is halfway between this value and 1.0 |
 | normalWidth | 0.49 | Restored column width, at least 0.10 and at least 0.05 below expandedWidth |
-| configureMouseFocus | true | Apply runtime scrolling focus settings when toggling width; allow adaptive re-alignment on focus changes |
+| configureMouseFocus | true | Apply runtime input and scrolling focus settings; allow adaptive re-alignment on focus changes |
+| clickToFocus | true | Apply Hyprland click-to-focus at plugin startup and on width toggles (requires configureMouseFocus); the first click on an unfocused window changes focus without activating content |
 
 Restart the shell after editing: `omarchy restart shell`. Invalid or missing settings fall back to defaults. Preferences are read-only to the plugin.
 
@@ -76,8 +79,8 @@ Then run `hyprctl reload`. This hides real group tabs too; grouping itself is no
 
 - The first expand on a non-scrolling tiled workspace changes that workspace to the scrolling layout; the normal-width button stays in scrolling mode. Other workspaces are not switched.
 - The normal-width action is a fixed configurable fraction, not restoration of the previous arbitrary window geometry.
-- Adaptive mode uses the native scrolling column index and width. On Hyprland 0.57.2, it uses the native fit focus policy, explicitly centers the current column, and offsets only the trailing column by half of the remaining viewport. The native fit policy clamps the leading edge and also avoids centering normal-width windows. Wide columns matching the configured expanded or adaptive edge width re-align on focus changes; ordinary columns are not resized. Vertical and stacked columns fall back to centering rather than changing focus. With configureMouseFocus disabled, it does not change the native focus policy or apply the trailing-edge offset. The edge offset is approximate when monitor reservations or gaps differ; actual visible edge space depends on screen geometry, gaps, layout, and neighboring columns. With only one column, Hyprland may use the full screen width.
-- The optional mouse-focus behavior sets runtime scrolling options (also affecting other scrolling workspaces until a config reload); no personal config files are written. A workspace rule is set at runtime and may be reset by a reload.
+- Adaptive mode uses the native scrolling column index and width. On Hyprland 0.57.2, it uses the native fit focus policy, explicitly centers the current column, and offsets only the trailing column by half of the remaining viewport. The native fit policy clamps the leading edge and also avoids centering normal-width windows. Wide columns matching the configured expanded or adaptive edge width re-align on focus changes; ordinary columns are not resized. A narrow middle column with a wide immediate neighbor is centered on focus or restore so both sides remain visible. Vertical and stacked columns fall back to centering rather than changing focus. With configureMouseFocus disabled, it does not change the native focus policy or apply the trailing-edge offset. The edge offset is approximate when monitor reservations or gaps differ; actual visible edge space depends on screen geometry, gaps, layout, and neighboring columns. With only one column, Hyprland may use the full screen width.
+- The optional mouse-focus behavior sets runtime scrolling options and, by default, global `input.follow_mouse=0` / `input.swallow_focus_click=true`. This affects all workspaces until a Hyprland config reload; no personal config files are written. To opt out, set `clickToFocus` to false and reload Hyprland before restarting the shell. The corner controls themselves no longer focus windows on hover. A workspace rule is set at runtime and may be reset by a reload.
 - The width control acts on a scrolling column, so windows sharing a column may change width together.
 - Floating or special-workspace windows use standard maximize/restore instead.
 - Plugins run with the privileges of your user account. Review code before enabling any third-party plugin.
