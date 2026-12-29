@@ -46,7 +46,9 @@ Your existing personal Groupbar configuration is left unchanged.
 - [ ] Square is centered; clicking the square does not close the window.
 - [ ] Two tiled windows: expand the active window, click neighboring visible sliver, switch back.
 - [ ] Toggle back to 49% normal column width.
-- [ ] A third window or column remains accessible via the scrolling layout.
+- [ ] Three horizontal columns: expand each; verify the first aligns left at 95%, the middle is centered at 90%, and the last aligns right at 95%. Switch between them using mouse and keyboard; allow for normal gaps.
+- [ ] Close the middle/outer window and switch focus; an already-expanded column adjusts to its new position. Open another window and check that normal-width columns are not resized on focus.
+- [ ] Try `focusMode` values `fit`, `center`, and `adaptive` and `configureMouseFocus: false`. Verify stacked/vertical columns do not unexpectedly steal focus; check multiple monitors.
 - [ ] Closing a specific window never closes a different one.
 - [ ] Fullscreen and floating windows continue to behave as documented.
 - [ ] Small windows, multiple monitors and display scaling do not show unwanted offscreen corner controls.

@@ -13,7 +13,8 @@ Item {
   property var shell: null
 
   // Personal preferences are read only; missing/invalid values use defaults.
-  property real expandedWidth: 0.96
+  property string focusMode: "adaptive"
+  property real expandedWidth: 0.90
   property real normalWidth: 0.49
   property bool configureMouseFocus: true
 
@@ -25,10 +26,13 @@ Item {
     } catch (e) {
       console.warn("Window Scroll Buttons: invalid preferences; using defaults")
     }
+    service.focusMode = ["adaptive", "center", "fit"].indexOf(config.focusMode) >= 0
+      ? config.focusMode : "adaptive"
+    var defaultWidth = service.focusMode === "fit" ? 0.96 : 0.90
     var large = config.expandedWidth
     var small = config.normalWidth
     service.expandedWidth = typeof large === "number" && isFinite(large)
-      && large >= 0.6 && large <= 0.98 ? large : 0.96
+      && large >= 0.6 && large <= 0.98 ? large : defaultWidth
     service.normalWidth = typeof small === "number" && isFinite(small)
       && small >= 0.1 && small < service.expandedWidth - 0.05 ? small : 0.49
     service.configureMouseFocus = config.configureMouseFocus !== false
@@ -183,6 +187,76 @@ Item {
   // Target the clicked window, not whichever window happened to be focused.
   // Tiled windows get a wide scrolling column; floating and special-workspace
   // windows retain the ordinary Hyprland maximize behavior.
+  // Use native scrolling column indices, including off-screen columns.
+  // Hyprland 0.57.2 has no clamped_center option: center, then offset edge
+  // columns. Pixel moves can focus the first window in a stacked column,
+  // so avoid edge moves for stacked columns or non-horizontal layouts.
+  function adaptiveLua() {
+    return [
+      'local large = ' + service.expandedWidth.toFixed(3),
+      'local edge = (1 + large) / 2',
+      'local function adapt(w, force)',
+      '  if not w or w.floating or w.fullscreen > 0 then return end',
+      '  local ws = w.workspace',
+      '  if not ws or ws.special or ws.tiled_layout ~= "scrolling" or ws.has_fullscreen then return end',
+      '  local l = w.layout',
+      '  local col = l and l.column',
+      '  if not col or type(col.index) ~= "number" or type(col.width) ~= "number" then return end',
+      '  if not force and math.abs(col.width-large)>0.006 and math.abs(col.width-edge)>0.006 then return end',
+      '  local before, after, horizontal = false, false, true',
+      '  for _, other in ipairs(ws:get_windows()) do',
+      '    local ol = other.layout',
+      '    local oc = ol and ol.column',
+      '    if other.mapped and oc and type(oc.index) == "number" and oc.index ~= col.index then',
+      '      if oc.index < col.index then before = true else after = true end',
+      '      local dx = math.abs(other.at.x + other.size.x/2 - w.at.x - w.size.x/2)',
+      '      local dy = math.abs(other.at.y + other.size.y/2 - w.at.y - w.size.y/2)',
+      '      if dx < dy then horizontal = false end',
+      '    end',
+      '  end',
+      '  local mon = w.monitor',
+      '  local outer = (before ~= after) and horizontal and mon and #col.windows == 1',
+      '  local width = outer and edge or large',
+      '  if math.abs(col.width-width) > 0.0005 then',
+      '    hl.dispatch(hl.dsp.layout("colresize " .. width))',
+      '  end',
+      '  hl.dispatch(hl.dsp.layout("center"))',
+      '  if outer then',
+      '    local usable = mon.mode.width - mon.reserved.left - mon.reserved.right',
+      '    local shift = math.floor(usable * (1-width)/2 + 0.5)',
+      '    if shift > 0 then',
+      '      hl.dispatch(hl.dsp.layout("move " .. (before and "+" or "-") .. shift))',
+      '    end',
+      '  end',
+      'end'
+    ].join("\n") + "\n"
+  }
+
+  // Re-align already-wide columns after focus changes, not normal columns.
+  // Check the focused address in the compositor to reject stale requests.
+  Timer {
+    id: adaptiveFocusTimer
+    interval: 120
+    repeat: false
+    onTriggered: {
+      if (service.focusMode !== "adaptive" || !service.configureMouseFocus) return
+      var active = Hyprland.activeToplevel
+      var addr = active ? service.normalizedAddress(active.address) : null
+      if (!addr) return
+      var code = service.adaptiveLua()
+        + 'local w = hl.get_active_window(); if w and w.address == "' + addr + '" then adapt(w, false) end'
+      Quickshell.execDetached(["hyprctl", "eval", code])
+    }
+  }
+
+  Connections {
+    target: Hyprland
+    function onActiveToplevelChanged() {
+      if (service.focusMode === "adaptive" && service.configureMouseFocus)
+        adaptiveFocusTimer.restart()
+    }
+  }
+
   function toggleColWidth(addr, fullscreen, ratio) {
     var normalized = service.normalizedAddress(addr)
     if (!normalized) return
@@ -191,18 +265,19 @@ Item {
     var width = ratio > cutoff ? service.normalWidth : service.expandedWidth
 
     var code =
+      (service.focusMode === "adaptive" ? service.adaptiveLua() : "") +
       'local w = hl.get_window("address:' + normalized + '"); ' +
       'if not w then return end; ' +
       'if w.fullscreen > 0 then ' +
         'hl.dispatch(hl.dsp.window.fullscreen({window=w, mode="' +
         (fullscreen ? "fullscreen" : "maximized") +
         '", action="unset"})); return; end; ' +
-      'if w.floating or not w.workspace or w.workspace.id <= 0 then ' +
+      'if w.floating or not w.workspace or w.workspace.special or not w.workspace.id or w.workspace.id <= 0 then ' +
         'hl.dispatch(hl.dsp.window.fullscreen({window=w, mode="maximized", action="toggle"})); return; end; ' +
-      'local ws = w.workspace; ' +
+      'local ws = w.workspace; local wasScrolling = ws.tiled_layout == "scrolling"; ' +
       'local width = "' + width.toFixed(3) + '"; ' +
       (service.configureMouseFocus
-        ? 'hl.config({scrolling={follow_focus=1, focus_fit_method=1, follow_min_visible=1.0}}); '
+        ? 'hl.config({scrolling={follow_focus=1, focus_fit_method=' + (service.focusMode === "fit" ? '1' : '0') + ', follow_min_visible=1.0}}); '
         : '') +
       'if ws.tiled_layout ~= "scrolling" then ' +
         'hl.workspace_rule({workspace=tostring(ws.id), layout="scrolling"}); ' +
@@ -213,7 +288,11 @@ Item {
       'active = hl.get_active_window(); ' +
       'if not active or active.address ~= w.address then return end; ' +
       'if active.workspace.tiled_layout ~= "scrolling" then return end; ' +
-      'hl.dispatch(hl.dsp.layout("colresize " .. width));'
+      'local l = active.layout; if wasScrolling and l and l.column and type(l.column.width) == "number" then ' +
+      'if l.column.width > ' + cutoff.toFixed(3) + ' then width = "' + service.normalWidth.toFixed(3) + '" else width = "' + service.expandedWidth.toFixed(3) + '" end; end; ' +
+      (service.focusMode === "adaptive"
+        ? 'if tonumber(width) > ' + cutoff.toFixed(3) + ' then adapt(active, true); else hl.dispatch(hl.dsp.layout("colresize " .. width)); end;'
+        : 'hl.dispatch(hl.dsp.layout("colresize " .. width));')
 
     Quickshell.execDetached(["hyprctl", "eval", code])
   }
