@@ -251,6 +251,46 @@ Item {
       '      hl.dispatch(hl.dsp.layout("move +" .. shift))',
       '    end',
       '  end',
+      'end',
+      // Preserve the actual right edge when explicitly restoring the last
+      // horizontal column. Pixel moves can select the column at the center
+      // of the monitor; immediately restore the clicked window using fit,
+      // with cursor warps temporarily suppressed and the previous setting restored.
+      'local function restore(w, width)',
+      '  local ws = w.workspace',
+      '  local l = w.layout',
+      '  local col = l and l.column',
+      '  local mon = w.monitor',
+      '  local right = w.at.x + w.size.x',
+      '  local anchor = useFit and ws and mon and col and type(col.index)=="number" and #col.windows==1',
+      '  local hasLeft = false',
+      '  if anchor then',
+      '    for _, other in ipairs(ws:get_windows()) do',
+      '      local ol = other.layout',
+      '      local oc = ol and ol.column',
+      '      if other.mapped and oc and type(oc.index)=="number" and oc.index~=col.index then',
+      '        local dx = (w.at.x+w.size.x/2)-(other.at.x+other.size.x/2)',
+      '        local dy = math.abs((w.at.y+w.size.y/2)-(other.at.y+other.size.y/2))',
+      '        if oc.index>col.index or dx<=dy then anchor=false else hasLeft=true end',
+      '      end',
+      '    end',
+      '    local monitorRight = mon.position.x + mon.mode.width - mon.reserved.right',
+      '    if right>monitorRight+2 or right<monitorRight-mon.mode.width*0.1 then anchor=false end',
+      '  end',
+      '  hl.dispatch(hl.dsp.layout("colresize " .. width))',
+      '  if not anchor or not hasLeft then adapt(w,false); return end',
+      '  local shift = math.floor(right-w.at.x-w.size.x+0.5)',
+      '  if shift<2 then return end',
+      '  local oldWarps = hl.get_config("cursor.no_warps")',
+      '  if type(oldWarps)~="boolean" then return end',
+      '  hl.config({cursor={no_warps=true}})',
+      '  local ok, err = pcall(function()',
+      '    hl.dispatch(hl.dsp.layout("move +" .. shift))',
+      '    local active=hl.get_active_window()',
+      '    if not active or active.address~=w.address then hl.dispatch(hl.dsp.focus({window=w})) end',
+      '  end)',
+      '  hl.config({cursor={no_warps=oldWarps}})',
+      '  if not ok then error(err) end',
       'end'
     ].join("\n") + "\n"
   }
@@ -317,7 +357,7 @@ Item {
       'local l = active.layout; if wasScrolling and l and l.column and type(l.column.width) == "number" then ' +
       'if l.column.width > ' + cutoff.toFixed(3) + ' then width = "' + service.normalWidth.toFixed(3) + '" else width = "' + service.expandedWidth.toFixed(3) + '" end; end; ' +
       (service.focusMode === "adaptive"
-        ? 'if tonumber(width) > ' + cutoff.toFixed(3) + ' then adapt(active, true); else hl.dispatch(hl.dsp.layout("colresize " .. width)); adapt(active, false); end;'
+        ? 'if tonumber(width) > ' + cutoff.toFixed(3) + ' then adapt(active, true); else restore(active, width); end;'
         : 'hl.dispatch(hl.dsp.layout("colresize " .. width));')
 
     Quickshell.execDetached(["hyprctl", "eval", code])

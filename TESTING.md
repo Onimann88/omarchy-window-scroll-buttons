@@ -49,6 +49,7 @@ Your existing personal Groupbar configuration is left unchanged.
 - [ ] Three normal-width columns: focus changes must not resize or forcibly center them.
 - [ ] Test `clickToFocus: false` after a Hyprland reload and shell restart; verify that native mouse focus preferences remain unchanged.
 - [ ] Toggle back to 49% normal column width.
+- [ ] Restore the rightmost expanded column: its right edge should remain at the same normal screen margin, revealing more of its left neighbor while the restored window retains focus. Repeat with two and three columns, and ensure the pointer does not warp. Test restoring the first and middle columns as before.
 - [ ] Three horizontal columns: expand each; verify the first aligns left at 95%, the middle is centered at 90%, and the last aligns right at 95%. Switch between them using mouse and keyboard; allow for normal gaps. Confirm outer margins match the standard workspace border and the focused window does not change when re-aligning.
 - [ ] Close the middle/outer window and switch focus; an already-expanded column adjusts to its new position. Open another window and check that normal-width columns are not resized on focus.
 - [ ] Try `focusMode` values `fit`, `center`, and `adaptive` and `configureMouseFocus: false`. Verify stacked/vertical columns do not unexpectedly steal focus; check multiple monitors.
