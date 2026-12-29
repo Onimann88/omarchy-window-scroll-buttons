@@ -214,6 +214,67 @@ Item {
       'local edge = (1 + large) / 2',
       'local useFit = ' + (service.configureMouseFocus ? 'true' : 'false'),
       'local cutoff = ' + ((service.expandedWidth + service.normalWidth) / 2).toFixed(3),
+      // Move the tape without leaving the selected window or warping the pointer.
+      'local function moveKeepingFocus(w, delta)',
+      '  delta=math.floor(delta+0.5)',
+      '  if math.abs(delta)<4 then return end',
+      '  local oldWarps=hl.get_config("cursor.no_warps")',
+      '  if type(oldWarps)~="boolean" then return end',
+      '  hl.config({cursor={no_warps=true}})',
+      '  local ok,err=pcall(function()',
+      '    hl.dispatch(hl.dsp.layout("move " .. (delta>0 and "+" or "") .. delta))',
+      '    local active=hl.get_active_window()',
+      '    if not active or active.address~=w.address then hl.dispatch(hl.dsp.focus({window=w})) end',
+      '  end)',
+      '  hl.config({cursor={no_warps=oldWarps}})',
+      '  if not ok then error(err) end',
+      'end',
+      // Prefer a two-small-column viewport to centering each small window.
+      // Choose the most visible immediate peer, using current goal geometry.
+      // When a pair already fits and has a useful right peek, leave it alone.
+      'local function keepPair(w, col, columns, viewLeft, viewRight)',
+      '  if not useFit or not viewLeft or col.width>cutoff or #col.windows~=1 then return false end',
+      '  local usable=viewRight-viewLeft',
+      '  local partner, score',
+      '  for _, other in ipairs(columns) do',
+      '    local oc=other.layout.column',
+      '    if not other.hidden and math.abs(oc.index-col.index)==1 and type(oc.width)=="number" and oc.width<=cutoff and col.width+oc.width<=1.001 and #oc.windows==1 then',
+      '      local span=math.max(w.at.x+w.size.x,other.at.x+other.size.x)-math.min(w.at.x,other.at.x)',
+      '      if span<=usable then',
+      '        local visible=math.max(0,math.min(other.at.x+other.size.x,viewRight)-math.max(other.at.x,viewLeft))',
+      '        local fraction=visible/math.max(1,other.size.x)',
+      '        if not score or fraction>score+0.001 or (math.abs(fraction-score)<=0.001 and other.at.x<w.at.x) then partner=other; score=fraction end',
+      '      end',
+      '    end',
+      '  end',
+      '  if not partner then return false end',
+      '  local first,last=w,partner',
+      '  if first.at.x>last.at.x then first,last=last,first end',
+      '  local left=first.at.x; local right=last.at.x+last.size.x',
+      '  local span=right-left',
+      '  local gap=math.max(0,last.at.x-first.at.x-first.size.x)',
+      '  local margin=math.min(math.max(2,gap+2),math.max(0,(usable-span)/2))',
+      '  local nextRight',
+      '  for _, other in ipairs(columns) do',
+      '    if other~=partner and not other.hidden and math.abs(other.layout.column.index-last.layout.column.index)==1 and other.at.x>=right-2 then',
+      '      if not nextRight or other.at.x<nextRight.at.x then nextRight=other end',
+      '    end',
+      '  end',
+      // The focused window is excluded from columns; neither member can be nextRight.
+      '  local fullyVisible=left>=viewLeft-2 and right<=viewRight+2',
+      '  if fullyVisible then',
+      '    if not nextRight then return true end',
+      '    local nextGap=math.max(0,nextRight.at.x-right)',
+      '    local desired=math.min(usable*0.02,nextRight.size.x,math.max(0,usable-span-margin-nextGap))',
+      '    local visible=viewRight-nextRight.at.x',
+      '    local delta=math.min(desired-visible,left-viewLeft-margin)',
+      '    if delta>=4 then moveKeepingFocus(w,delta) end',
+      '    return true',
+      '  end',
+      '  local desiredLeft=nextRight and (viewLeft+margin) or (viewRight-margin-span)',
+      '  moveKeepingFocus(w,left-desiredLeft)',
+      '  return true',
+      'end',
       'local function adapt(w, force)',
       '  if not w or w.floating or w.fullscreen > 0 then return end',
       '  local ws = w.workspace',
@@ -224,6 +285,7 @@ Item {
       '  local expanded = force or math.abs(col.width-large)<=0.006 or math.abs(col.width-edge)<=0.006',
       '  local before, after, horizontal = false, false, true',
       '  local neighborWide = false',
+      '  local columns = {}',
       '  local mon = w.monitor',
       '  local leftVisible, rightVisible = false, false',
       '  local viewLeft, viewRight, peek',
@@ -236,6 +298,7 @@ Item {
       '    local ol = other.layout',
       '    local oc = ol and ol.column',
       '    if other.mapped and oc and type(oc.index) == "number" and oc.index ~= col.index then',
+      '      columns[#columns+1]=other',
       '      if oc.index < col.index then before = true else after = true end',
       '      if math.abs(oc.index-col.index)==1 then',
       '        if type(oc.width)=="number" and oc.width>cutoff then neighborWide = true end',
@@ -252,6 +315,7 @@ Item {
       '    end',
       '  end',
       '  if not expanded then',
+      '    if horizontal and keepPair(w,col,columns,viewLeft,viewRight) then return end',
       '    local missingPeek = peek and (not leftVisible or not rightVisible)',
       '    if before and after and horizontal and (neighborWide or missingPeek) and col.width<=cutoff then',
       '      hl.dispatch(hl.dsp.layout("center"))',
@@ -316,8 +380,8 @@ Item {
     ].join("\n") + "\n"
   }
 
-  // Re-align wide columns and center a narrow middle column if a wide
-  // neighbor or insufficient visible area hides either side. Never resize normal columns.
+  // Preserve visible pairs of narrow columns; otherwise re-align wide columns
+  // and center narrow middle columns with hidden neighbors. Never resize normal columns.
   // Check the focused address in the compositor to reject stale requests.
   Timer {
     id: adaptiveFocusTimer
