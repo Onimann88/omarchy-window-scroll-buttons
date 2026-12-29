@@ -220,18 +220,22 @@ Item {
       '  if math.abs(delta)<4 then return end',
       '  local oldWarps=hl.get_config("cursor.no_warps")',
       '  if type(oldWarps)~="boolean" then return end',
-      '  hl.config({cursor={no_warps=true}})',
+      '  local oldFollow=hl.get_config("scrolling.follow_focus")',
+      '  local temporary={cursor={no_warps=true}}',
+      '  local previous={cursor={no_warps=oldWarps}}',
+      '  if type(oldFollow)=="number" then temporary.scrolling={follow_focus=0}; previous.scrolling={follow_focus=oldFollow} end',
+      '  hl.config(temporary)',
       '  local ok,err=pcall(function()',
       '    hl.dispatch(hl.dsp.layout("move " .. (delta>0 and "+" or "") .. delta))',
       '    local active=hl.get_active_window()',
       '    if not active or active.address~=w.address then hl.dispatch(hl.dsp.focus({window=w})) end',
       '  end)',
-      '  hl.config({cursor={no_warps=oldWarps}})',
+      '  hl.config(previous)',
       '  if not ok then error(err) end',
       'end',
       // Prefer a two-small-column viewport to centering each small window.
       // Choose the most visible immediate peer, using current goal geometry.
-      // When a pair already fits and has a useful right peek, leave it alone.
+      // When a pair already fits and has useful peeks at its existing ends, leave it alone.
       'local function keepPair(w, col, columns, viewLeft, viewRight)',
       '  if not useFit or not viewLeft or col.width>cutoff or #col.windows~=1 then return false end',
       '  local usable=viewRight-viewLeft',
@@ -254,24 +258,52 @@ Item {
       '  local span=right-left',
       '  local gap=math.max(0,last.at.x-first.at.x-first.size.x)',
       '  local margin=math.min(math.max(2,gap+2),math.max(0,(usable-span)/2))',
-      '  local nextRight',
+      '  local prevLeft,nextRight',
       '  for _, other in ipairs(columns) do',
-      '    if other~=partner and not other.hidden and math.abs(other.layout.column.index-last.layout.column.index)==1 and other.at.x>=right-2 then',
-      '      if not nextRight or other.at.x<nextRight.at.x then nextRight=other end',
+      '    if other~=partner and not other.hidden then',
+      '      local oi=other.layout.column.index',
+      '      if math.abs(oi-first.layout.column.index)==1 and other.at.x+other.size.x<=left+2 then',
+      '        if not prevLeft or other.at.x+other.size.x>prevLeft.at.x+prevLeft.size.x then prevLeft=other end',
+      '      end',
+      '      if math.abs(oi-last.layout.column.index)==1 and other.at.x>=right-2 then',
+      '        if not nextRight or other.at.x<nextRight.at.x then nextRight=other end',
+      '      end',
       '    end',
       '  end',
-      // The focused window is excluded from columns; neither member can be nextRight.
       '  local fullyVisible=left>=viewLeft-2 and right<=viewRight+2',
-      '  if fullyVisible then',
-      '    if not nextRight then return true end',
-      '    local nextGap=math.max(0,nextRight.at.x-right)',
-      '    local desired=math.min(usable*0.02,nextRight.size.x,math.max(0,usable-span-margin-nextGap))',
-      '    local visible=viewRight-nextRight.at.x',
-      '    local delta=math.min(desired-visible,left-viewLeft-margin)',
-      '    if delta>=4 then moveKeepingFocus(w,delta) end',
-      '    return true',
+      '  local free=math.max(0,usable-span)',
+      '  local desiredLeft',
+      '  if prevLeft and nextRight then',
+      '    local lg=math.max(0,left-prevLeft.at.x-prevLeft.size.x)',
+      '    local rg=math.max(0,nextRight.at.x-right)',
+      '    local available=math.max(0,free-lg-rg)',
+      '    local target=math.min(usable*0.02,available/2,prevLeft.size.x,nextRight.size.x)',
+      '    local lv=prevLeft.at.x+prevLeft.size.x-viewLeft',
+      '    local rv=viewRight-nextRight.at.x',
+      '    if fullyVisible and (target<2 or (lv>=target-2 and rv>=target-2)) then return true end',
+      '    desiredLeft=viewLeft+math.max(0,math.min(free,(free+lg-rg)/2))',
+      '  elseif nextRight then',
+      '    local rg=math.max(0,nextRight.at.x-right)',
+      '    local target=math.min(usable*0.02,nextRight.size.x,math.max(0,free-margin-rg))',
+      '    if fullyVisible then',
+      '      local delta=math.min(target-(viewRight-nextRight.at.x),left-viewLeft-margin)',
+      '      if delta>=4 then moveKeepingFocus(w,delta) end',
+      '      return true',
+      '    end',
+      '    desiredLeft=viewLeft+margin',
+      '  elseif prevLeft then',
+      '    local lg=math.max(0,left-prevLeft.at.x-prevLeft.size.x)',
+      '    local target=math.min(usable*0.02,prevLeft.size.x,math.max(0,free-margin-lg))',
+      '    if fullyVisible then',
+      '      local delta=math.min(target-(prevLeft.at.x+prevLeft.size.x-viewLeft),viewRight-right-margin)',
+      '      if delta>=4 then moveKeepingFocus(w,-delta) end',
+      '      return true',
+      '    end',
+      '    desiredLeft=viewRight-margin-span',
+      '  else',
+      '    if fullyVisible then return true end',
+      '    desiredLeft=viewLeft+free/2',
       '  end',
-      '  local desiredLeft=nextRight and (viewLeft+margin) or (viewRight-margin-span)',
       '  moveKeepingFocus(w,left-desiredLeft)',
       '  return true',
       'end',
@@ -380,34 +412,65 @@ Item {
     ].join("\n") + "\n"
   }
 
-  // Preserve visible pairs of narrow columns; otherwise re-align wide columns
-  // and center narrow middle columns with hidden neighbors. Never resize normal columns.
-  // Check the focused address in the compositor to reject stale requests.
+  // Debounce real focus/topology changes. Native pixel moves can emit two
+  // focus changes (center column, then selected window). Do not recursively
+  // re-align the same final window or start competing compositor requests.
+  property string adaptiveLastAddress: ""
+  property bool adaptiveTopologyDirty: false
+  property bool adaptiveSettling: false
+
+  function scheduleAdaptive(topology) {
+    if (service.focusMode !== "adaptive" || !service.configureMouseFocus) return
+    if (topology) service.adaptiveTopologyDirty = true
+    if (service.dragOwner !== null) return
+    adaptiveFocusTimer.restart()
+  }
+
+  function runAdaptiveFocus() {
+    if (service.dragOwner !== null || service.focusMode !== "adaptive" || !service.configureMouseFocus) return
+    if (adaptiveProc.running) {
+      adaptiveFocusTimer.restart()
+      return
+    }
+    var active = Hyprland.activeToplevel
+    var addr = active ? service.normalizedAddress(active.address) : null
+    if (!addr) { service.adaptiveLastAddress = ""; service.adaptiveSettling = false; return }
+    if (service.adaptiveSettling) {
+      service.adaptiveSettling = false
+      service.adaptiveLastAddress = addr
+      if (!service.adaptiveTopologyDirty) return
+    }
+    if (!service.adaptiveTopologyDirty && addr === service.adaptiveLastAddress) return
+    service.adaptiveLastAddress = addr
+    service.adaptiveTopologyDirty = false
+    var code = service.adaptiveLua()
+      + 'local w = hl.get_active_window(); if w and w.address == "' + addr + '" then adapt(w, false) end'
+    adaptiveProc.command = ["hyprctl", "eval", code]
+    adaptiveProc.running = true
+  }
+
+  Process {
+    id: adaptiveProc
+    // A delayed check collapses focus events generated by the request itself.
+    onExited: (exitCode, exitStatus) => {
+      service.adaptiveSettling = true
+      if (service.dragOwner === null) adaptiveFocusTimer.restart()
+    }
+  }
+
   Timer {
     id: adaptiveFocusTimer
     interval: 120
     repeat: false
-    onTriggered: {
-      if (service.dragOwner !== null || service.focusMode !== "adaptive" || !service.configureMouseFocus) return
-      var active = Hyprland.activeToplevel
-      var addr = active ? service.normalizedAddress(active.address) : null
-      if (!addr) return
-      var code = service.adaptiveLua()
-        + 'local w = hl.get_active_window(); if w and w.address == "' + addr + '" then adapt(w, false) end'
-      Quickshell.execDetached(["hyprctl", "eval", code])
-    }
+    onTriggered: service.runAdaptiveFocus()
   }
 
   Connections {
     target: Hyprland
-    function onActiveToplevelChanged() {
-      if (service.dragOwner === null && service.focusMode === "adaptive" && service.configureMouseFocus)
-        adaptiveFocusTimer.restart()
-    }
+    function onActiveToplevelChanged() { service.scheduleAdaptive(false) }
     function onRawEvent(event) {
-      // A new column can change which neighbors exist without changing focus.
-      if (service.dragOwner === null && event.name === "openwindow" && service.focusMode === "adaptive" && service.configureMouseFocus)
-        adaptiveFocusTimer.restart()
+      // Creation/removal can change neighbors without changing focus.
+      if (event.name === "openwindow" || event.name === "closewindow") service.scheduleAdaptive(true)
     }
   }
 
@@ -545,13 +608,14 @@ Item {
   }
 
   function beginDrag(owner, x) {
-    if (service.dragOwner !== null || dragStepProc.running || !service.dragGripAvailable(owner.screen)) return
+    if (service.dragOwner !== null || dragStepProc.running || adaptiveProc.running || !service.dragGripAvailable(owner.screen)) return
     var active = Hyprland.activeToplevel
     service.dragWorkspaceId = active.workspace.id
     service.dragLastX = x
     service.dragPending = 0
     service.dragOwner = owner
     adaptiveFocusTimer.stop()
+    service.adaptiveSettling = false
   }
 
   function updateDrag(owner, x) {
@@ -567,6 +631,9 @@ Item {
     service.dragOwner = null
     service.dragPending = 0
     service.dragWorkspaceId = 0
+    var active = Hyprland.activeToplevel
+    service.adaptiveLastAddress = active ? (service.normalizedAddress(active.address) || "") : ""
+    if (service.adaptiveTopologyDirty) service.scheduleAdaptive(true)
   }
 
   function drainDrag() {
@@ -605,12 +672,13 @@ Item {
       required property var modelData
       screen: modelData
       visible: service.dragOwner === dragGrip || service.dragGripAvailable(modelData)
-      anchors { bottom: true }
-      margins.bottom: 2
+      anchors { top: true }
+      margins.top: 2
       implicitWidth: 96
       implicitHeight: 18
       color: "transparent"
-      exclusionMode: ExclusionMode.Ignore
+      // Respect the existing top bar's reserved area, but reserve none ourselves.
+      exclusiveZone: 0
       WlrLayershell.namespace: "omarchy-window-scroll-grip"
       WlrLayershell.layer: WlrLayer.Top
       WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
