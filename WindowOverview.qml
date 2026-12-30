@@ -114,12 +114,21 @@ PanelWindow {
             Text {
               anchors.centerIn: parent
               width: Math.max(1, parent.width - 16)
-              visible: !preview.hasContent
+              visible: !preview.hasContent && cachedImage.status !== Image.Ready
               color: Color.muted
               horizontalAlignment: Text.AlignHCenter
               elide: Text.ElideRight
               text: card.modelData.app || card.modelData.title
               font.pixelSize: 14
+            }
+
+            Image {
+              id: cachedImage
+              anchors.fill: parent
+              source: card.modelData.cachedPreview ? card.modelData.cachedPreview.url : ""
+              fillMode: Image.PreserveAspectFit
+              cache: false
+              visible: !preview.hasContent && status === Image.Ready
             }
 
             ScreencopyView {
@@ -128,12 +137,14 @@ PanelWindow {
               constraintSize: Qt.size(Math.max(1, parent.width), Math.max(1, parent.height))
               captureSource: {
                 var w = card.modelData.toplevel
-                return w ? (w.wayland || w.handle || null) : null
+                // Hyprland 0.57.2 never completes a window capture fully offscreen.
+                // Use the last cached frame rather than requesting an impossible capture.
+                return card.modelData.onScreen && w ? (w.wayland || w.handle || null) : null
               }
               live: false
               paintCursor: false
               visible: hasContent
-              Component.onCompleted: if (captureSource) captureFrame()
+              // Setting captureSource automatically requests the first frame.
             }
           }
 

@@ -22,6 +22,9 @@ Item {
   property int dragStep: 90
   property bool overviewEnabled: true
   property bool overviewOpen: false
+  property bool previewCacheEnabled: true
+  property var previewCache: ({})
+  readonly property int previewCacheLimit: 32
 
   function readPreferences(raw) {
     var config = {}
@@ -44,6 +47,8 @@ Item {
     service.clickToFocus = config.clickToFocus !== false
     service.dragToScroll = config.dragToScroll !== false
     service.overviewEnabled = config.overviewEnabled !== false
+    service.previewCacheEnabled = config.previewCacheEnabled !== false
+    if (!service.previewCacheEnabled || !service.overviewEnabled) service.previewCache = ({})
     var step = config.dragStep
     service.dragStep = typeof step === "number" && isFinite(step) && step >= 40 && step <= 240 ? Math.round(step) : 90
     service.applyClickFocus()
@@ -336,9 +341,9 @@ Item {
         adaptiveFocusTimer.restart()
     }
     function onRawEvent(event) {
-      if (service.overviewOpen && event.name === "closewindow") {
-        service.removeOverviewEntry(event.data)
-        return
+      if (event.name === "closewindow") {
+        service.forgetPreview(event.data)
+        if (service.overviewOpen) { service.removeOverviewEntry(event.data); return }
       }
       // A new column can change which neighbors exist without changing focus.
       if (!service.overviewOpen && service.dragOwner === null && event.name === "openwindow" && service.focusMode === "adaptive" && service.configureMouseFocus)
@@ -532,6 +537,54 @@ Item {
 
   // Overview is a separate, lazily loaded layer surface. No columns are
   // resized and no focus is dispatched until a preview is explicitly selected.
+  // A bounded RAM-only cache of Qt ItemGrabResult objects. Their URLs are
+  // in-process image keys, not filenames. The result must remain referenced.
+  function rememberPreview(w, result) {
+    if (!service.previewCacheEnabled || !service.overviewEnabled || !w || !result || !result.url || !String(result.url).length) return
+    var addr = service.normalizedAddress(w.address)
+    if (!addr || !w.lastIpcObject || w.lastIpcObject.mapped === false) return
+    var windows = Hyprland.toplevels.values
+    var present = false
+    var next = ({})
+    // Discard entries for windows that disappeared even if a close event was missed.
+    for (var i = 0; i < windows.length; i++) {
+      var current = windows[i]
+      if (current === w) present = true
+      var key = current ? service.normalizedAddress(current.address) : null
+      var entry = key ? service.previewCache[key] : null
+      if (entry && entry.toplevel === current) next[key] = entry
+    }
+    if (!present) return
+    next[addr] = { toplevel: w, result: result, time: Date.now() }
+    var keys = Object.keys(next).sort(function(a,b) { return next[a].time - next[b].time })
+    while (keys.length > service.previewCacheLimit) delete next[keys.shift()]
+    service.previewCache = next
+  }
+
+  function forgetPreview(address) {
+    var addr = service.normalizedAddress(address)
+    if (!addr || !service.previewCache[addr]) return
+    var next = Object.assign({}, service.previewCache)
+    delete next[addr]
+    service.previewCache = next
+  }
+
+  function cachedPreview(w) {
+    var addr = w ? service.normalizedAddress(w.address) : null
+    var entry = addr ? service.previewCache[addr] : null
+    // Do not reuse stale images if Hyprland recycles a window address.
+    return service.previewCacheEnabled && entry && entry.toplevel === w ? entry.result : null
+  }
+
+  function windowOnScreen(w) {
+    var info = w ? w.lastIpcObject : null
+    var screen = w ? service.screenForMonitor(w.monitor) : null
+    if (!info || !screen || info.hidden === true || info.mapped === false || !info.at || !info.size
+      || info.at.length !== 2 || info.size.length !== 2) return false
+    return info.at[0] + info.size[0] > screen.x && info.at[0] < screen.x + screen.width
+      && info.at[1] + info.size[1] > screen.y && info.at[1] < screen.y + screen.height
+  }
+
   function overviewEntries(workspaceId) {
     var entries = []
     var windows = Hyprland.toplevels.values
@@ -551,6 +604,7 @@ Item {
       entries.push({
         address: addr, title: w.title || info.title || info.class || "Window",
         app: info.class || "", toplevel: w, aspect: aspect,
+        onScreen: service.windowOnScreen(w), cachedPreview: service.cachedPreview(w),
         x: at && at.length === 2 ? Number(at[0]) : 0,
         y: at && at.length === 2 ? Number(at[1]) : 0,
         selected: addr === activeAddr
@@ -803,6 +857,25 @@ Item {
       anchors { left: true; top: true }
       margins.left: showable ? panelLeft : 0
       margins.top: showable ? panelTop : 0
+
+      // Capture only when this window's existing corner surface is mapped.
+      // The worker is positioned wholly outside that small surface. It adds
+      // no layer, no mouse region, and performs no focus/layout dispatch.
+      Loader {
+        id: previewWorker
+        x: -650
+        y: -650
+        width: 480
+        height: 360
+        active: service.previewCacheEnabled && service.overviewEnabled && !service.overviewOpen
+          && cornerWindow.visible && cornerWindow.showable && cornerWindow.modelData !== null
+          && cornerWindow.modelData.workspace !== null && cornerWindow.modelData.workspace.active === true && !cornerWindow.coveredByFullscreen
+        source: active ? Qt.resolvedUrl("WindowPreviewCache.qml") : ""
+        onLoaded: {
+          item.toplevel = cornerWindow.modelData
+          item.savePreview = function(w, result) { service.rememberPreview(w, result) }
+        }
+      }
 
       HoverHandler {
         id: hover

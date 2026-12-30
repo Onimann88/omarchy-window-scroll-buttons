@@ -50,7 +50,8 @@ Example:
   "clickToFocus": true,
   "dragToScroll": true,
   "dragStep": 90,
-  "overviewEnabled": true
+  "overviewEnabled": true,
+  "previewCacheEnabled": true
 }
 ```
 
@@ -61,11 +62,10 @@ Example:
 | normalWidth | 0.49 | Restored column width, at least 0.10 and at least 0.05 below expandedWidth |
 | configureMouseFocus | true | Apply runtime input and scrolling focus settings; allow adaptive re-alignment on focus changes |
 | clickToFocus | true | Apply Hyprland click-to-focus at plugin startup and on width toggles (requires configureMouseFocus); the first click on an unfocused window changes focus without activating content |
-
 | dragToScroll | true | Show the bottom-right navigation grip on a scrolling workspace with multiple tiled windows; requires clickToFocus and configureMouseFocus |
 | dragStep | 90 | Logical pixels of horizontal drag per column, 40–240 |
-
 | overviewEnabled | true | Allow right-click on the navigation grip to open an on-demand window overview |
+| previewCacheEnabled | true | Keep up to 32 small still previews in RAM for visible windows, so offscreen scrolling columns can use their last captured image; no disk writes |
 
 Restart the shell after editing: `omarchy restart shell`. Invalid or missing settings fall back to defaults. Preferences are read-only to the plugin.
 
@@ -92,7 +92,7 @@ Then run `hyprctl reload`. This hides real group tabs too; grouping itself is no
 - Adaptive mode uses the native scrolling column index and width. On Hyprland 0.57.2, it uses the native fit focus policy, explicitly centers the current column, and offsets only the trailing column by half of the remaining viewport. The native fit policy clamps the leading edge and also avoids centering normal-width windows. Wide columns matching the configured expanded or adaptive edge width re-align on focus changes; ordinary columns are not resized. A narrow middle column with a fitting small neighbor (combined column widths at most 100%) stays under native fit navigation without any additional pixel moves or forced centering; otherwise a wide neighbor can trigger the original middle-column centering. Hidden outer neighbors are not forcibly revealed, and can be reached with the drag grip. Vertical and stacked columns fall back to centering rather than changing focus. With configureMouseFocus disabled, it does not change the native focus policy or apply the trailing-edge offset. The edge offset is approximate when monitor reservations or gaps differ; actual visible edge space depends on screen geometry, gaps, layout, and neighboring columns. With only one column, Hyprland may use the full screen width.
 - The optional mouse-focus behavior sets runtime scrolling options and, by default, global `input.follow_mouse=0` / `input.swallow_focus_click=true` (adaptive mode also sets native fit at startup). This affects all workspaces until a Hyprland config reload; no personal config files are written. To opt out, set `clickToFocus` to false and reload Hyprland before restarting the shell. The corner controls themselves no longer focus windows on hover. A workspace rule is set at runtime and may be reset by a reload.
 - Drag navigation is stepwise, not inertial. The grip is a fixed, non-reserving layer surface in the bottom-right of the screen, inset from the right edge by one drag step plus 4 logical pixels so a rightward gesture remains possible. It is visually hidden until hovered or pressed; the small transparent hit area remains available. The grip is away from the center of the bottom dock and the top-right window controls. Pull left to focus the next column to the left, and right to focus the one on the right. No wrapping at either end; a click without dragging does nothing. Release discards pending steps; a dispatched step can finish its normal animation. Horizontal columns only; no global mouse bindings or additional packages.
-- The overview is an optional, lazily loaded QML layer surface. It captures still previews locally using Quickshell ScreencopyView and the Hyprland toplevel-export protocol; unavailable captures show a title/app fallback. Cards follow their window aspect ratios with no separate title bar; rows are centered and arranged to maximize thumbnail size. It does not write screenshots to disk or alter column widths. Closing a window requests a graceful close and removes its card only when Hyprland confirms it; the final card closes the overview. Closing without selecting does not dispatch a window focus. Keyboard focus stays with the current app. The overview covers the active regular workspace only.
+- The overview is an optional, lazily loaded QML layer surface. It captures still previews locally using Quickshell ScreencopyView and the Hyprland toplevel-export protocol; unavailable captures show a title/app fallback. Hyprland 0.57.2 skips fully offscreen windows during window capture; the optional RAM-only cache stores a downscaled frame when each window has a visible corner surface, refreshing every three seconds while visible. It retains up to 32 frames (480×360 maximum), deletes the cache entry on window close, and is cleared by disabling the preference or restarting the shell. Cached previews can be stale and a window never shown long enough to capture may still have a title fallback. The cache uses the same compositor capture permission and does not move or focus windows. Cards follow their window aspect ratios with no separate title bar; rows are centered and arranged to maximize thumbnail size. Neither the overview nor the optional cache writes screenshots to disk or alters column widths. Closing a window requests a graceful close and removes its card only when Hyprland confirms it; the final card closes the overview. Closing without selecting does not dispatch a window focus. Keyboard focus stays with the current app. The overview covers the active regular workspace only.
 - The width control acts on a scrolling column, so windows sharing a column may change width together.
 - Floating or special-workspace windows use standard maximize/restore instead.
 - Plugins run with the privileges of your user account. Review code before enabling any third-party plugin.

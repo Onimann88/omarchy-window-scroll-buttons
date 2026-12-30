@@ -6,5 +6,6 @@
   "clickToFocus": true,
   "dragToScroll": true,
   "dragStep": 90,
-  "overviewEnabled": true
+  "overviewEnabled": true,
+  "previewCacheEnabled": true
 }
