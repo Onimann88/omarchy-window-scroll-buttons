@@ -1,6 +1,6 @@
 # Window Scroll Buttons
 
-A mouse-first Omarchy shell plugin. Hover near the right edge, just below the top-right corner of a window, to reveal two small, vertically stacked, theme-aware circular controls. The close button is above the size button; the hover region starts 64 logical pixels below the top edge by default.
+A mouse-first Omarchy shell plugin. Hover near the right edge, just below the top-right corner of a window, to reveal two small, vertically stacked, theme-aware circular controls. Both circle centers sit directly on the window’s right edge wherever the screen allows it. The close button is above the size button; the hover region starts 64 logical pixels below the top edge by default.
 
 ![Illustrated preview (not a screenshot)](preview.png)
 

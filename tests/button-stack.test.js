@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const qml = fs.readFileSync(path.join(__dirname, "..", "Service.qml"), "utf8");
-const service = {circleRadius:14, circleSize:28, circleInset:5,
+const service = {circleRadius:14, circleSize:28, hoverPadding:5,
   buttonStep:32, hitSize:46, screenEdgeMargin:4, buttonOffset:64,
   previewCache:{}, applyClickFocus(){}};
 const ctx=vm.createContext({service,console});
@@ -30,13 +30,13 @@ function check(g,sc=screen) {
   assert.equal(g.width,service.hitSize);
   assert.equal(g.height,service.hitSize+(g.showMax?service.buttonStep:0));
 }
-test("normal window: 64px above hover region stays unobstructed; same right edge",()=>{
+test("normal window: 64px above hover region stays unobstructed; centers precisely on the window edge",()=>{
   const g=geo(20,38,729,814);check(g);assert(g.showMax);
-  assert.equal(g.top,102);assert.equal(g.centerX,744);
+  assert.equal(g.top,102);assert.equal(g.centerX,749);
   assert.equal(g.centerY,125);assert.equal(g.centerY+service.buttonStep,157);
 });
 test("fullscreen/right edge: both circles remain inside the screen",()=>{
-  const g=geo(0,0,1536,864);check(g);assert(g.showMax);assert.equal(g.top,64);
+  const g=geo(0,0,1536,864);check(g);assert(g.showMax);assert.equal(g.top,64);assert.equal(g.centerX,1518);
 });
 test("short window: move stack upwards only as far as necessary",()=>{
   const g=geo(500,500,500,115);check(g);assert(g.showMax);
@@ -46,7 +46,7 @@ test("short window: move stack upwards only as far as necessary",()=>{
 });
 test("secondary monitor and partly offscreen window",()=>{
   const sc={x:-1920,y:100,width:1920,height:1080};
-  const g=geo(-1970,120,1050,900,sc);check(g,sc);assert(g.showMax);assert.equal(g.top,84);
+  const g=geo(-1970,120,1050,900,sc);check(g,sc);assert(g.showMax);assert.equal(g.top,84);assert.equal(g.centerX,1000);
   const cropped=geo(-1500,50,1000,250,sc);check(cropped,sc);assert(cropped.showMax);
 });
 test("config offset range, rounding and defaults",()=>{
@@ -73,6 +73,13 @@ test("geometry matrix: 360 configurations including short windows and offsets",(
     service.buttonOffset=offset;
     const g=geo(sc.x+sc.width-w-gap,sc.y+gap,w,h,sc);check(g,sc);
     if(h>=offset+g.height)assert.equal(g.top,gap+offset);
+    assert.equal(g.centerX, Math.min(sc.width-service.circleRadius-service.screenEdgeMargin, sc.width-gap));
+  }
+});
+test("edge alignment for interior windows at different gaps and monitor origins",()=>{
+  const sc={x:-1920,y:100,width:1920,height:1080};
+  for(const x of [-1900,-1600,-1200])for(const w of [120,400,700]) {
+    const g=geo(x,300,w,400,sc);check(g,sc);assert.equal(g.centerX,x+w-sc.x);
   }
 });
 console.log(count+" test groups passed.");

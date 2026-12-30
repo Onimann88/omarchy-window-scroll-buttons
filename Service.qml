@@ -85,19 +85,16 @@ Item {
   // it were centered on the corner.
   property int gapsIn: 5
   readonly property int cornerGapRadius: Math.max(1, service.gapsIn * 2 - 1)
-  // Displayed circle is 150% of cornerGapRadius, shifted inward (see
-  // circleInset) so 2/3 of its diameter lands inside the window and 1/3
-  // stays in the gap — at these particular ratios that keeps the gap-side
-  // protrusion at exactly cornerGapRadius, same as an unshifted circle would.
+  // Keep the existing circle size. Its center lies on the right window edge
+  // unless the monitor edge requires clamping. In narrow gaps the outer half
+  // can extend slightly over a neighboring window.
   readonly property int circleRadius: Math.round(service.cornerGapRadius * 1.5)
   readonly property int circleSize: service.circleRadius * 2
   readonly property int buttonStep: service.circleSize + 4
-  // Distance the circle's center is pulled in from the window corner, along
-  // both axes (a circle centered exactly on the corner splits 50/50).
-  readonly property int circleInset: Math.round(service.circleRadius / 3)
-  // The invisible hit/hover box for each button has to be big enough to hold the fully
-  // offset circle without clipping it against the panel's own edge.
-  readonly property int hitSize: 2 * (service.circleRadius + service.circleInset) + 8
+  // Preserve the established hover box and vertical positioning; the extra
+  // padding no longer shifts the actual circles inward.
+  readonly property int hoverPadding: Math.round(service.circleRadius / 3)
+  readonly property int hitSize: 2 * (service.circleRadius + service.hoverPadding) + 8
   // Minimum distance between the circle and the screen edge when a window
   // has no gap to the screen (fullscreen, or flush with the edge).
   readonly property int screenEdgeMargin: 4
@@ -118,7 +115,7 @@ Item {
     var panelWidth = service.hitSize
     var panelHeight = service.hitSize + (showMax ? service.buttonStep : 0)
     var reach = service.circleRadius + service.screenEdgeMargin
-    var centerX = service.clamp(Math.round(info.at[0] + info.size[0] - screen.x - service.circleInset),
+    var centerX = service.clamp(Math.round(info.at[0] + info.size[0] - screen.x),
       reach, Math.max(reach, sw - reach))
     var left = service.clamp(centerX - panelWidth / 2, 0, Math.max(0, sw - panelWidth))
     var desiredTop = top + service.buttonOffset
