@@ -42,7 +42,7 @@ Your existing personal Groupbar configuration is left unchanged.
 
 ## Smoke-test checklist
 
-- [ ] Both controls appear only on hover, with matching theme colors.
+- [ ] Both controls appear only when hovering near the right edge, below the top-right corner, with matching theme colors. The close circle is above the size circle; the hover region starts 64 logical pixels below the top edge by default. In Dolphin, the hamburger menu and original title-bar controls must remain clickable. Test maximized, fullscreen, floating, small/partly offscreen windows and different display scales. Try `buttonOffset` 40 and 100. Verify clicking outside either circle does not trigger actions.
 - [ ] Square is centered; clicking the square does not close the window.
 - [ ] Two tiled windows: expand the active window; moving the mouse across a visible neighboring sliver or its corner controls must not change focus or scroll. Click the neighbor once to focus it without activating its content, then switch back.
 - [ ] Three columns, both outer columns expanded, middle normal: click the middle from either outer column. Both outer columns must remain visible and the middle must stay at its normal width. Restore an expanded middle column and verify the same behavior.
@@ -68,6 +68,8 @@ Your existing personal Groupbar configuration is left unchanged.
 ## Automated preview-cache logic test
 
 Run `node tests/preview-cache.test.js` from the checkout. This checks extracted QML JavaScript against simulated window and capture state, including cache retention, eviction, address reuse, late callbacks, timeout recovery and preview tile geometry. It does not replace a real Quickshell/Hyprland capture test.
+
+Run `node tests/button-stack.test.js` to check the revised geometry with simulated window/screen sizes and offsets. These tests do not replace the live Dolphin hover test.
 
 ## Release steps (not performed yet)
 

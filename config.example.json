@@ -7,5 +7,6 @@
   "dragToScroll": true,
   "dragStep": 90,
   "overviewEnabled": true,
-  "previewCacheEnabled": true
+  "previewCacheEnabled": true,
+  "buttonOffset": 64
 }

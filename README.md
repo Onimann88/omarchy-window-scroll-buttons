@@ -1,11 +1,11 @@
 # Window Scroll Buttons
 
-A mouse-first Omarchy shell plugin. Hover over the top-right corner of a window to reveal two small, theme-aware circular controls.
+A mouse-first Omarchy shell plugin. Hover near the right edge, just below the top-right corner of a window, to reveal two small, vertically stacked, theme-aware circular controls. The close button is above the size button; the hover region starts 64 logical pixels below the top edge by default.
 
 ![Illustrated preview (not a screenshot)](preview.png)
 
-- **□**: Expand a tiled window adaptively: 90% in the middle, 95% at either end of a horizontal scrolling tape; click again to return to the normal 49% column width.
-- **×**: Close the selected window.
+- **×** (top): Close the selected window.
+- **□** (bottom): Expand a tiled window adaptively: 90% in the middle, 95% at either end of a horizontal scrolling tape; click again to return to the normal 49% column width.
 - Click the visible part of a neighboring window to bring it into view, without entering true fullscreen. Pointer movement alone does not switch windows by default.
 - Adjacent small columns that fit together use native fit navigation without extra centering or focus dispatches. A narrow middle column without a fitting small neighbor still centers when it has a wide neighbor.
 - **Drag to scroll:** hold the left mouse button on the small bottom-right grip and pull left/right to navigate successive columns. Release to stop. Normal app gestures remain unchanged.
@@ -15,7 +15,7 @@ A mouse-first Omarchy shell plugin. Hover over the top-right corner of a window 
 
 ## Project status
 
-**0.1.0 – development preview, not a stable release.** The original customization was reported working on two Omarchy systems by Onimann88 (Intel and AMD); the base packaged version has been tested on the HP Envy. Adaptive mode is a new development candidate and still needs live testing. Target environment: Omarchy 4.6.x and Hyprland 0.57.2. Other versions, monitor arrangements, and edge cases are not claimed as supported yet.
+**0.1.0 – development preview, not a stable release.** The original customization was reported working on two Omarchy systems by Onimann88 (Intel and AMD); the base packaged version has been tested on the HP Envy. Adaptive mode, drag navigation, overview and RAM preview caching have been reported working on the HP Envy. The revised button placement still needs live testing. Target environment: Omarchy 4.6.x and Hyprland 0.57.2. Other versions, monitor arrangements, and edge cases are not claimed as supported yet.
 
 ## Installation
 
@@ -51,7 +51,8 @@ Example:
   "dragToScroll": true,
   "dragStep": 90,
   "overviewEnabled": true,
-  "previewCacheEnabled": true
+  "previewCacheEnabled": true,
+  "buttonOffset": 64
 }
 ```
 
@@ -65,6 +66,7 @@ Example:
 | dragToScroll | true | Show the bottom-right navigation grip on a scrolling workspace with multiple tiled windows; requires clickToFocus and configureMouseFocus |
 | dragStep | 90 | Logical pixels of horizontal drag per column, 40–240 |
 | overviewEnabled | true | Allow right-click on the navigation grip to open an on-demand window overview |
+| buttonOffset | 64 | Distance in logical pixels from the window top to the vertical controls’ hover area (0–240); reduced automatically for short windows |
 | previewCacheEnabled | true | Keep up to 32 small still previews in RAM for visible windows, so offscreen scrolling columns can use their last captured image; no disk writes |
 
 Restart the shell after editing: `omarchy restart shell`. Invalid or missing settings fall back to defaults. Preferences are read-only to the plugin.

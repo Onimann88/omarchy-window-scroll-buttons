@@ -23,6 +23,8 @@ Item {
   property bool overviewEnabled: true
   property bool overviewOpen: false
   property bool previewCacheEnabled: true
+  // Distance from the top of the window to the top of the hover region.
+  property int buttonOffset: 64
   property var previewCache: ({})
   readonly property int previewCacheLimit: 32
 
@@ -48,6 +50,9 @@ Item {
     service.dragToScroll = config.dragToScroll !== false
     service.overviewEnabled = config.overviewEnabled !== false
     service.previewCacheEnabled = config.previewCacheEnabled !== false
+    var offset = config.buttonOffset
+    service.buttonOffset = typeof offset === "number" && isFinite(offset)
+      && offset >= 0 && offset <= 240 ? Math.round(offset) : 64
     if (!service.previewCacheEnabled || !service.overviewEnabled) service.previewCache = ({})
     var step = config.dragStep
     service.dragStep = typeof step === "number" && isFinite(step) && step >= 40 && step <= 240 ? Math.round(step) : 90
@@ -90,12 +95,39 @@ Item {
   // Distance the circle's center is pulled in from the window corner, along
   // both axes (a circle centered exactly on the corner splits 50/50).
   readonly property int circleInset: Math.round(service.circleRadius / 3)
-  // The invisible hit/hover box has to be big enough to hold the fully
+  // The invisible hit/hover box for each button has to be big enough to hold the fully
   // offset circle without clipping it against the panel's own edge.
   readonly property int hitSize: 2 * (service.circleRadius + service.circleInset) + 8
   // Minimum distance between the circle and the screen edge when a window
   // has no gap to the screen (fullscreen, or flush with the edge).
   readonly property int screenEdgeMargin: 4
+
+  // Keep the entire hover region below the title/toolbar whenever space
+  // allows. The two circles share one narrow right-edge panel. For very short
+  // windows, reduce the offset before allowing the panel to leave the screen.
+  function buttonStackGeometry(info, screen) {
+    var sw = screen.width
+    var sh = screen.height
+    var top = Math.round(info.at[1] - screen.y)
+    var bottom = Math.round(top + info.size[1])
+    var visibleTop = service.clamp(top, 0, sh)
+    var visibleBottom = service.clamp(bottom, 0, sh)
+    var visibleHeight = Math.max(0, visibleBottom - visibleTop)
+    var showMax = info.size[0] >= service.circleSize
+      && visibleHeight >= service.hitSize + service.buttonStep
+    var panelWidth = service.hitSize
+    var panelHeight = service.hitSize + (showMax ? service.buttonStep : 0)
+    var reach = service.circleRadius + service.screenEdgeMargin
+    var centerX = service.clamp(Math.round(info.at[0] + info.size[0] - screen.x - service.circleInset),
+      reach, Math.max(reach, sw - reach))
+    var left = service.clamp(centerX - panelWidth / 2, 0, Math.max(0, sw - panelWidth))
+    var desiredTop = top + service.buttonOffset
+    var panelTop = service.clamp(desiredTop, visibleTop, Math.max(visibleTop, visibleBottom - panelHeight))
+    panelTop = service.clamp(panelTop, 0, Math.max(0, sh - panelHeight))
+    return {showMax: showMax, width: panelWidth, height: panelHeight,
+      left: Math.round(left), top: Math.round(panelTop),
+      centerX: centerX, centerY: Math.round(panelTop + service.hitSize / 2)}
+  }
 
   Process {
     id: gapsInProc
@@ -816,43 +848,21 @@ Item {
       WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
       exclusionMode: ExclusionMode.Ignore
 
-      readonly property bool showMaxButton: showable
-        && info.size[0] >= service.buttonStep + service.circleSize
-        && circleCenterX >= circleReach + service.buttonStep
-
-      readonly property int buttonPanelWidth: service.hitSize
-        + (showMaxButton ? service.buttonStep : 0)
-
-      implicitWidth: buttonPanelWidth
-      implicitHeight: service.hitSize
-
-      // Where the circle's center wants to be, in screen-local coordinates:
-      // the window's top-right corner, pulled into the window by
-      // circleInset (so part of it normally sits in the gap). With no gap
-      // around the window — fullscreen/maximized, or a window flush with the
-      // screen edge — that would put part of the circle off screen, so the
-      // center is clamped to keep the whole circle on screen, at least
-      // screenEdgeMargin away from the edge. The hit box is clamped
-      // separately so the layer surface itself never extends past the
-      // screen either; the circle is then placed inside it at whatever
-      // offset the two clamps leave (centered + inset, exactly as before,
-      // when nothing clamps).
+      // Keep screen-local placement independent of the window actions and
+      // cache worker. The fallback is only used while this panel is hidden.
+      readonly property var buttonGeometry: showable
+        ? service.buttonStackGeometry(info, targetScreen)
+        : ({showMax: false, width: service.hitSize, height: service.hitSize,
+            left: 0, top: 0, centerX: 0, centerY: 0})
+      readonly property bool showMaxButton: buttonGeometry.showMax
       readonly property int screenWidth: targetScreen ? targetScreen.width : 0
-      readonly property int screenHeight: targetScreen ? targetScreen.height : 0
-      readonly property int circleReach: service.circleRadius + service.screenEdgeMargin
-      readonly property int circleCenterX: showable
-        ? service.clamp(Math.round(info.at[0] + info.size[0] - targetScreen.x - service.circleInset),
-            circleReach, screenWidth - circleReach)
-        : 0
-      readonly property int circleCenterY: showable
-        ? service.clamp(Math.round(info.at[1] - targetScreen.y + service.circleInset),
-            circleReach, screenHeight - circleReach)
-        : 0
-      readonly property int panelLeft: service.clamp(
-        circleCenterX - service.hitSize / 2
-          - (showMaxButton ? service.buttonStep : 0),
-        0, Math.max(0, screenWidth - buttonPanelWidth))
-      readonly property int panelTop: service.clamp(circleCenterY - service.hitSize / 2, 0, screenHeight - service.hitSize)
+      readonly property int circleCenterX: buttonGeometry.centerX
+      readonly property int circleCenterY: buttonGeometry.centerY
+      readonly property int panelLeft: buttonGeometry.left
+      readonly property int panelTop: buttonGeometry.top
+
+      implicitWidth: buttonGeometry.width
+      implicitHeight: buttonGeometry.height
 
       anchors { left: true; top: true }
       margins.left: showable ? panelLeft : 0
@@ -959,8 +969,8 @@ Item {
         visible: cornerWindow.showMaxButton
         // Centered on the (inset, on-screen-clamped) point computed above,
         // relative to wherever the hit box itself ended up.
-        x: cornerWindow.circleCenterX - cornerWindow.panelLeft - service.circleRadius - service.buttonStep
-        y: cornerWindow.circleCenterY - cornerWindow.panelTop - service.circleRadius
+        x: cornerWindow.circleCenterX - cornerWindow.panelLeft - service.circleRadius
+        y: cornerWindow.circleCenterY - cornerWindow.panelTop - service.circleRadius + service.buttonStep
         width: service.circleSize
         height: service.circleSize
         radius: width / 2
